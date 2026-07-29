@@ -7,7 +7,7 @@
  *
  * Compiled for the host tests too: HOST_TEST builds only the LFSR part.
  */
-#ifdef HOST_TEST
+#ifdef LFSR_ONLY
 typedef unsigned char u8;
 u8 randomv;
 #else
@@ -32,7 +32,7 @@ void room_advance_right(u8 count)
     }
 }
 
-#ifndef HOST_TEST
+#ifndef LFSR_ONLY
 void room_decode(void)
 {
     xPosObject = 124;

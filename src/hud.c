@@ -9,6 +9,7 @@
 #define CR_ROW0   22
 
 extern u16 vtCr(u8 slot, u8 idx);
+extern void render_set_cell(u8 contentRow, u8 col, u16 attr);
 
 static const u16 digitTile[10 + 2] = { 0 };  /* filled at init from defines */
 static u16 dTile[12];
@@ -20,11 +21,11 @@ static u32 crBuf[24 * 8];
 
 static void put_glyph(u8 slot, u8 row0, u16 tileBase)
 {
-    u16 x = HUD_COL + slot * 2;
-    VDP_setTileMapXY(BG_A, TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase),     x,     row0 + 2);
-    VDP_setTileMapXY(BG_A, TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase + 1), x + 1, row0 + 2);
-    VDP_setTileMapXY(BG_A, TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase + 2), x,     row0 + 3);
-    VDP_setTileMapXY(BG_A, TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase + 3), x + 1, row0 + 3);
+    u8 x = HUD_COL + slot * 2;
+    render_set_cell(row0,     x,     TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase));
+    render_set_cell(row0,     x + 1, TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase + 1));
+    render_set_cell(row0 + 1, x,     TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase + 2));
+    render_set_cell(row0 + 1, x + 1, TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase + 3));
 }
 
 void hud_init(void)

@@ -9,7 +9,11 @@
 #ifndef GAME_H
 #define GAME_H
 
+#ifdef HOST_TEST
+#include "host_stub.h"
+#else
 #include <genesis.h>
+#endif
 #include "gen/assets.h"
 
 /* 2600 playfield coordinates */

@@ -17,22 +17,33 @@ void sound_frame(void)
     u8 playing = 0;
     u8 note = 0;
     if (soundIdx) {
+        u8 idx = soundIdx;                /* the note is read with the OLD
+                                           * index (asm loads X before inc),
+                                           * so a finished-tune index stays
+                                           * visible to the death check for
+                                           * one more cycle */
         soundDelay++;
         if ((soundDelay & 3) == 0)
             soundIdx++;                   /* next note every 4th frame */
-        note = soundTab[soundIdx - 1];
+        note = soundTab[idx - 1];
         if (note & 0x80)
             soundIdx = 0;                 /* end marker (still plays once) */
         playing = 1;
     }
+    static u8 wasPlaying;
     if (playing) {
         PSG_setTone(2, tia2psg[note & 0x1F]);
-        PSG_setEnvelope(2, PSG_ENVELOPE_MIN);          /* clock only */
-        PSG_setNoise(PSG_NOISE_TYPE_PERIODIC, PSG_NOISE_FREQ_TONE3);
-        PSG_setEnvelope(3, VOL_MELODY);
-    } else {
+        if (!wasPlaying) {
+            /* write the noise control only on the silence->sound edge:
+             * rewriting it resets the noise shift register and buzzes */
+            PSG_setEnvelope(2, PSG_ENVELOPE_MIN);      /* clock only */
+            PSG_setNoise(PSG_NOISE_TYPE_PERIODIC, PSG_NOISE_FREQ_TONE3);
+            PSG_setEnvelope(3, VOL_MELODY);
+        }
+    } else if (wasPlaying) {
         PSG_setEnvelope(3, PSG_ENVELOPE_MIN);
     }
+    wasPlaying = playing;
 
     if (tickNoise) {
         tickNoise = 0;

@@ -90,6 +90,7 @@ static void collect_treasure(void)
 static void prep_frame(void)
 {
     pitBlack = (ladderTab[sceneType] & 0x80) != 0;
+    wallInScene = (ladderFlag != 0);
 
     u8 gt = groundTypeTab[sceneType];
     if (gt & 0x80) {                   /* animated quicksand/tar/swamp */
@@ -114,6 +115,66 @@ static void prep_frame(void)
     pf2QuickSand = pf2Rows[0] | (ladderFlag ? 0x00 : 0xFF);
 }
 
+/* =================== collision latch (TIA registers analog) ===================
+ * Latched at the render point of the frame, from positions as drawn, and
+ * consumed by the following overscan/vblank logic -- same ordering as the
+ * hardware collision registers read after the kernel. */
+static const u8 copyOffsL[7][3] = {
+    {0, 0xFF, 0xFF}, {0, 16, 0xFF}, {0, 32, 0xFF}, {0, 16, 32},
+    {0, 0xFF, 0xFF}, {0, 0xFF, 0xFF}, {0, 32, 64},
+};
+
+static u8 box_hit(s16 ax0, s16 ax1, s16 ay0, s16 ay1,
+                  s16 bx0, s16 bx1, s16 by0, s16 by1)
+{
+    return ax0 <= bx1 && bx0 <= ax1 && ay0 <= by1 && by0 <= ay1;
+}
+
+static void latch_collisions(void)
+{
+    s16 harryTop = (s16)HARRY_Y0 + yPosHarry + patOfsHarry;
+    s16 hx0 = xPosHarry + 1, hx1 = xPosHarry + 6;
+    s16 hy0 = harryTop, hy1 = harryTop + HARRY_H - 1;
+
+    cxHarryObj = 0;
+    if (dispObj != ID_NOTHING) {
+        s16 objY = OBJ_TOP + (logShift ? 1 : 0);
+        const u8 *offs = copyOffsL[nusize1 < 7 ? nusize1 : 0];
+        for (u8 i = 0; i < 3 && offs[i] != 0xFF; i++) {
+            s16 ox = (u8)(xPosObject + offs[i]);
+            if (box_hit(hx0, hx1, hy0, hy1, ox, ox + 7, objY, objY + 15))
+                cxHarryObj = 1;
+        }
+    }
+    if (wallInScene) {
+        if (box_hit(hx0, hx1, hy0, hy1, xPosScorpion, xPosScorpion + 7,
+                    WALL_TOP, WALL_TOP + 31))
+            cxHarryObj = 1;
+    } else {
+        if (box_hit(hx0, hx1, hy0, hy1, xPosScorpion, xPosScorpion + 7,
+                    SCORP_TOP + 5, SCORP_TOP + 15))
+            cxHarryObj = 1;
+    }
+
+    /* liana grab: does Harry touch the rope line (same walk the renderer
+     * draws)? */
+    hitLianaFlag = 0;
+    if (lianaOn) {
+        u16 sum = 0;
+        u8 lx = LIANA_ANCHOR;
+        u8 bottomLine = (u8)(110 - lianaBottom);
+        for (u8 line = LIANA_TOP; line <= bottomLine; line++) {
+            sum += hmblAdd;
+            if (sum > 0xFF) {
+                sum &= 0xFF;
+                lx += lianaDirRight ? 1 : (u8)-1;
+            }
+            if (line >= hy0 && line <= hy1 && lx >= hx0 && lx <= hx1)
+                hitLianaFlag = 1;
+        }
+    }
+}
+
 /* =================== overscan (post-kernel checks) =================== */
 static void post_kernel(void)
 {
@@ -130,6 +191,10 @@ static void post_kernel(void)
             livesPat <<= 2;
             reflectHarry = 0;
             noGameScroll = 0;
+            cxHarryObj = 0;              /* asm writes CXCLR here: without it
+                                          * the pre-respawn contact kills
+                                          * Harry again the same frame */
+            hitLianaFlag = 0;
             oldJoystick = 0xD0 | J_NONE;
             xPosHarry = 20;
             u8 ny = 0xDF;              /* surface respawn: falls in from above */
@@ -476,6 +541,10 @@ static void vblank_logic(void)
 }
 
 /* =================== init & frame =================== */
+#ifdef HOST_TEST
+void game_refresh_objects(void) { process_objects(); }
+#endif
+
 void game_init(void)
 {
     /* power-on RAM clear */
@@ -511,9 +580,12 @@ void game_init(void)
 
 void game_frame(void)
 {
-    prep_frame();
+    prep_frame();        /* quicksand animation, pit patterns */
+    latch_collisions();  /* what the kernel would have latched */
+#ifndef HOST_TEST
     hud_frame();
-    render_frame();      /* draws + latches collision flags */
+    render_frame();
+#endif
     post_kernel();       /* scroll counter, death, sound, falls, liana grab */
     vblank_logic();      /* input, ProcessHarry, ProcessObjects */
 }

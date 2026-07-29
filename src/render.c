@@ -15,8 +15,9 @@
 
 #define MDX(x)   ((s16)(x) * 2)
 #define MDY(ln)  ((s16)(ln) + 16)
-#define HWX(sx)  (0x80 + (sx))
-#define HWY(sy)  (0x80 + (sy))
+/* VDP_setSpriteFull takes screen coordinates (adds 0x80 itself) */
+#define HWX(sx)  (sx)
+#define HWY(sy)  (sy)
 
 #define VT_BASE   TILE_USER_INDEX
 #define VT_LIANA  (VT_BASE + GFX_TILE_COUNT)      /* 11 groups x 4 tiles */
@@ -32,8 +33,19 @@
 static u16 mapBuf[24][64];      /* content rows; plane row = content row + 2 */
 static u32 lianaBuf[44 * 8];
 static u8  lastPf2[8];          /* pit-band change detection */
+static u32 dirtyRows;           /* bit r = content row r needs a row DMA */
 
 u16 vtCr(u8 slot, u8 idx) { return VT_CR + slot * 4 + idx; }
+
+/* single write path for plane cells: everything (room bands, HUD digits)
+ * goes through the RAM map, flushed as row DMAs -- no write-order races */
+void render_set_cell(u8 contentRow, u8 col, u16 attr)
+{
+    if (mapBuf[contentRow][col] != attr) {
+        mapBuf[contentRow][col] = attr;
+        dirtyRows |= (u32)1 << contentRow;
+    }
+}
 
 /* ------------------------------------------------------------ pit bands */
 
@@ -85,8 +97,7 @@ static void update_pit_rows(void)
     if (ladderFlag)
         for (u8 r = 16; r < 22; r++)
             mapBuf[r][LADDER_X / 4] = A_BG(GT_LADDER);
-    for (u8 r = 14; r < 18; r++)
-        VDP_setTileMapDataRow(BG_A, mapBuf[r], r + 2, 0, 64, DMA_QUEUE);
+    dirtyRows |= 0x3C000;               /* rows 14..17 */
 }
 
 /* --------------------------------------------------------- room rebuild */
@@ -118,10 +129,7 @@ static void rebuild_room(void)
         mapBuf[23][14 + k * 2]     = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 2));
         mapBuf[23][14 + k * 2 + 1] = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 3));
     }
-    for (u8 r = 4; r < 14; r++)
-        VDP_setTileMapDataRow(BG_A, mapBuf[r], r + 2, 0, 64, DMA_QUEUE);
-    for (u8 r = 18; r < 24; r++)
-        VDP_setTileMapDataRow(BG_A, mapBuf[r], r + 2, 0, 64, DMA_QUEUE);
+    dirtyRows |= 0xFC3FF0;          /* rows 4..13 and 18..23 */
     lastPf2[0] ^= 0xFF;             /* force pit-row refresh */
 }
 
@@ -153,12 +161,6 @@ static u8 obj_frame_tile(u16 *tile)
     }
 }
 
-static u8 boxes_overlap(s16 ax0, s16 ax1, s16 ay0, s16 ay1,
-                        s16 bx0, s16 bx1, s16 by0, s16 by1)
-{
-    return ax0 <= bx1 && bx0 <= ax1 && ay0 <= by1 && by0 <= ay1;
-}
-
 static void plot_liana_px(u8 grp, u8 row, s16 px)
 {
     for (u8 i = 0; i < 2; i++, px++) {   /* rope is 1 2600-px = 2 MD px */
@@ -176,11 +178,10 @@ void render_init(void)
     VDP_loadTileData(gfx_tiles, VT_BASE, GFX_TILE_COUNT, DMA);
     VDP_setBackgroundColor(0);
     /* score/timer rows: green backdrop for the HUD glyph cells */
-    for (u8 r = 0; r < 4; r++) {
+    for (u8 r = 0; r < 4; r++)
         for (u8 c = 0; c < 40; c++)
             mapBuf[r][c] = A_BG(GT_SOL_GREEN);
-        VDP_setTileMapDataRow(BG_A, mapBuf[r], r + 2, 0, 64, DMA_QUEUE);
-    }
+    dirtyRows |= 0x0F;
 }
 
 void render_frame(void)
@@ -217,7 +218,6 @@ void render_frame(void)
     u16 objTile;
     u8 haveObj = obj_frame_tile(&objTile);
     s16 objY = OBJ_TOP + (logShift ? 1 : 0);
-    u8 nCopies = 0;
     if (haveObj) {
         const u8 *offs = copyOffs[nusize1 < 7 ? nusize1 : 0];
         for (u8 i = 0; i < 3 && offs[i] != 0xFF; i++) {
@@ -226,12 +226,10 @@ void render_frame(void)
                               TILE_ATTR_FULL(PAL2, 0, 0, 0, TILEA(objTile)),
                               si + 1);
             si++;
-            nCopies++;
         }
     }
 
     /* underground: brick wall (ladder rooms) or scorpion */
-    wallInScene = (ladderFlag != 0);
     if (wallInScene) {
         VDP_setSpriteFull(si, HWX(MDX(xPosScorpion)), HWY(MDY(WALL_TOP)),
                           SPRITE_SIZE(2, 2),
@@ -261,15 +259,14 @@ void render_frame(void)
         si++;
     }
 
-    /* liana: per-line phase-accumulator walk, plotted into dynamic tiles */
-    hitLianaFlag = 0;
+    /* liana: per-line phase-accumulator walk, plotted into dynamic tiles
+     * (the same walk runs in game.c to latch the grab collision) */
     if (lianaOn) {
         memset(lianaBuf, 0, sizeof lianaBuf);
         u16 sum = 0;
         u8 lx = LIANA_ANCHOR;
         u8 bottomLine = (u8)(110 - lianaBottom);
         u8 grp = 0xFF, baseX = 0;
-        s16 hx0 = xPosHarry + 1, hx1 = xPosHarry + 6;
         for (u8 line = LIANA_TOP; line <= bottomLine; line++) {
             sum += hmblAdd;
             if (sum > 0xFF) {
@@ -289,9 +286,6 @@ void render_frame(void)
                                   si + g + 1);
             }
             plot_liana_px(g, (u8)(line & 7), ((s16)lx - baseX + 8) * 2);
-            if (line >= harryTop && line <= harryTop + 21 &&
-                lx >= hx0 && lx <= hx1)
-                hitLianaFlag = 1;
         }
         si += grp + 1;
         VDP_loadTileData(lianaBuf, VT_LIANA, 44, DMA_QUEUE);
@@ -303,26 +297,9 @@ void render_frame(void)
     si++;
     VDP_updateSprites(si, DMA_QUEUE);
 
-    /* ---- collision latch for the next logic frame (TIA CXPPMM analog) ---- */
-    cxHarryObj = 0;
-    s16 hx0 = xPosHarry + 1, hx1 = xPosHarry + 6;
-    s16 hy0 = harryTop, hy1 = harryTop + HARRY_H - 1;
-    if (haveObj) {
-        const u8 *offs = copyOffs[nusize1 < 7 ? nusize1 : 0];
-        for (u8 i = 0; i < nCopies; i++) {
-            s16 ox = (u8)(xPosObject + offs[i]);
-            if (boxes_overlap(hx0, hx1, hy0, hy1,
-                              ox, ox + 7, objY, objY + 15))
-                cxHarryObj = 1;
-        }
-    }
-    if (wallInScene) {
-        if (boxes_overlap(hx0, hx1, hy0, hy1, xPosScorpion, xPosScorpion + 7,
-                          WALL_TOP, WALL_TOP + 31))
-            cxHarryObj = 1;
-    } else {
-        if (boxes_overlap(hx0, hx1, hy0, hy1, xPosScorpion, xPosScorpion + 7,
-                          SCORP_TOP + 5, SCORP_TOP + 15))
-            cxHarryObj = 1;
-    }
+    /* flush dirty plane rows */
+    for (u8 r = 0; r < 24; r++)
+        if (dirtyRows & ((u32)1 << r))
+            VDP_setTileMapDataRow(BG_A, mapBuf[r], r + 2, 0, 64, DMA_QUEUE);
+    dirtyRows = 0;
 }

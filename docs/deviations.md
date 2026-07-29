@@ -32,6 +32,11 @@ compared against the reference ROM assembled from the disassembly
   pixels/frame are identical; the image is ~14% smaller on screen than an
   Atari stretched full-frame. (A future enhancement phase could stretch,
   at the cost of non-integer scaling.)
+- **Horizontal aspect.** The MD H40 dot clock (6.71 MHz) is not exactly 2x
+  the TIA color clock (3.58 MHz), so two MD pixels are ~7% wider than one
+  TIA pixel on a real TV: the picture is slightly wider/flatter than the
+  original. 2:1 is the only integer mapping H40 allows; H32 would need a
+  non-integer 1.6x. Inherent to the platform, accepted.
 - **Screensaver.** The 2600 color-cycling screensaver (SCREENSAVER build
   switch) is not implemented.
 - **Reset.** START maps to the console RESET switch (full reinit).

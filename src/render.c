@@ -150,22 +150,11 @@ static const u8 copyOffs[7][3] = {
 
 static u8 obj_frame_tile(u16 *tile)
 {
-    /* returns 0 if nothing to draw */
-    if (crocoTab[sceneType]) {
-        *tile = dispAlt ? GT_CROCO1 : GT_CROCO0;
-        return 1;
-    }
-    switch (dispObj) {
-    case 0: case 1: case 2: case 3: case 4: case 5:
-        *tile = dispAlt ? GT_LOG1 : GT_LOG0; return 1;
-    case ID_FIRE:  *tile = dispAlt ? GT_FIRE1 : GT_FIRE0; return 1;
-    case ID_COBRA: *tile = dispAlt ? GT_COBRA1 : GT_COBRA0; return 1;
-    case 8:  *tile = GT_MONEY; return 1;
-    case 9:  *tile = dispAlt ? GT_SILVER1 : GT_SILVER0; return 1;
-    case 10: *tile = dispAlt ? GT_GOLD1 : GT_GOLD0; return 1;
-    case 11: *tile = GT_RING; return 1;
-    default: return 0;              /* ID_NOTHING */
-    }
+    /* returns 0 if nothing to draw; frame selected by the game logic */
+    if (dispFrameId == OF_NONE)
+        return 0;
+    *tile = objFrameTile[dispFrameId];
+    return 1;
 }
 
 static void plot_liana_px(u8 grp, u8 row, s16 px)

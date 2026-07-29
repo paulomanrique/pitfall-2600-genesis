@@ -106,9 +106,18 @@ extern u8 jumpIndex, oldJoystick, yPosHarry, atLiana, treasureCnt, climbPos;
 extern u8 treasureBits[4];
 extern u8 patOfsHarry, xPosQuickSand, jumpMode;
 
+/* displayable sprite frames (order matches the generator's tables) */
+enum {
+    OF_LOG0, OF_LOG1, OF_FIRE0, OF_FIRE1, OF_COBRA0, OF_COBRA1,
+    OF_CROCO0, OF_CROCO1, OF_MONEY, OF_SILVER0, OF_SILVER1,
+    OF_GOLD0, OF_GOLD1, OF_RING, OF_SCORP0, OF_SCORP1, OF_WALL,
+    OF_NONE = 0xFF
+};
+
 /* per-frame derived display state */
 extern u8 dispObj;        /* object frame family currently shown (obj id 0..12) */
 extern u8 dispAlt;        /* alternate animation frame */
+extern u8 dispFrameId;    /* OF_* frame of the ground object (OF_NONE = none) */
 extern u8 logShift;       /* rolling log 1px bounce */
 extern u8 lianaOn;        /* liana visible in this scene */
 extern u8 pf2Rows[7];     /* current pit/hole PF2 pattern (index 0 = deepest) */

@@ -18,7 +18,7 @@ u8 jumpIndex, oldJoystick, yPosHarry, atLiana, treasureCnt, climbPos;
 u8 treasureBits[4];
 u8 patOfsHarry, xPosQuickSand, jumpMode;
 
-u8 dispObj, dispAlt, logShift, lianaOn;
+u8 dispObj, dispAlt, dispFrameId, logShift, lianaOn;
 u8 pf2Rows[7], pf2QuickSand, pitBlack, roomDirty;
 u8 cxHarryObj, hitLianaFlag, wallInScene, firePressed, tickNoise;
 
@@ -132,27 +132,42 @@ static u8 box_hit(s16 ax0, s16 ax1, s16 ay0, s16 ay1,
 
 static void latch_collisions(void)
 {
+    /* pixel-tight boxes derived from the sprite patterns themselves (the
+     * 2600 collides per pixel): e.g. Harry's airborne pose has 5 blank
+     * bottom rows and the rolling log tapers at the top -- this is what
+     * makes jumping over obstacles possible, exactly as in the original */
     s16 harryTop = (s16)HARRY_Y0 + yPosHarry + patOfsHarry;
-    s16 hx0 = xPosHarry + 1, hx1 = xPosHarry + 6;
-    s16 hy0 = harryTop, hy1 = harryTop + HARRY_H - 1;
+    const u8 *hb = harryBoxTab[patIdHarry];
+    s16 hx0, hx1;
+    if (reflectHarry) { hx0 = xPosHarry + 7 - hb[1]; hx1 = xPosHarry + 7 - hb[0]; }
+    else              { hx0 = xPosHarry + hb[0];     hx1 = xPosHarry + hb[1]; }
+    s16 hy0 = harryTop + hb[2], hy1 = harryTop + hb[3];
 
     cxHarryObj = 0;
-    if (dispObj != ID_NOTHING) {
+    if (dispFrameId != OF_NONE) {
+        const u8 *ob = objBoxTab[dispFrameId];
         s16 objY = OBJ_TOP + (logShift ? 1 : 0);
         const u8 *offs = copyOffsL[nusize1 < 7 ? nusize1 : 0];
         for (u8 i = 0; i < 3 && offs[i] != 0xFF; i++) {
             s16 ox = (u8)(xPosObject + offs[i]);
-            if (box_hit(hx0, hx1, hy0, hy1, ox, ox + 7, objY, objY + 15))
+            if (box_hit(hx0, hx1, hy0, hy1, ox + ob[0], ox + ob[1],
+                        objY + ob[2], objY + ob[3]))
                 cxHarryObj = 1;
         }
     }
     if (wallInScene) {
-        if (box_hit(hx0, hx1, hy0, hy1, xPosScorpion, xPosScorpion + 7,
-                    WALL_TOP, WALL_TOP + 31))
+        const u8 *wb = objBoxTab[OF_WALL];    /* pattern drawn twice stacked */
+        if (box_hit(hx0, hx1, hy0, hy1,
+                    xPosScorpion + wb[0], xPosScorpion + wb[1],
+                    WALL_TOP + wb[2], WALL_TOP + 16 + wb[3]))
             cxHarryObj = 1;
     } else {
-        if (box_hit(hx0, hx1, hy0, hy1, xPosScorpion, xPosScorpion + 7,
-                    SCORP_TOP + 5, SCORP_TOP + 15))
+        const u8 *sb = objBoxTab[OF_SCORP0 + (xPosScorpion & 1)];
+        s16 sx0, sx1;
+        if (reflectScorpion) { sx0 = xPosScorpion + 7 - sb[1]; sx1 = xPosScorpion + 7 - sb[0]; }
+        else                 { sx0 = xPosScorpion + sb[0];     sx1 = xPosScorpion + sb[1]; }
+        if (box_hit(hx0, hx1, hy0, hy1, sx0, sx1,
+                    SCORP_TOP + sb[2], SCORP_TOP + sb[3]))
             cxHarryObj = 1;
     }
 
@@ -501,6 +516,8 @@ static void process_objects(void)
         dispAlt = (frameCnt & 0x80) ? 1 : 0;   /* bit7 set: jaws closed */
         lianaOn = (objectType & 2) != 0;       /* some croco rooms have a vine */
         nusize1 = 3;                           /* three heads */
+        dispFrameId = OF_CROCO0 + dispAlt;
+        return;
     } else if (noGameScroll == 0 && sceneType != TREASURE_SCENE) {
         /* rolling logs: animation cycle + bounce driven by x position */
         u8 t = (u8)(xPosObject << 3) & 0x30;
@@ -511,6 +528,18 @@ static void process_objects(void)
                 xPosObject = SCREENW;
             xPosObject--;
         }
+    }
+
+    switch (dispObj) {
+    case 0: case 1: case 2: case 3: case 4: case 5:
+        dispFrameId = OF_LOG0 + dispAlt; break;
+    case ID_FIRE:  dispFrameId = OF_FIRE0 + dispAlt; break;
+    case ID_COBRA: dispFrameId = OF_COBRA0 + dispAlt; break;
+    case 8:  dispFrameId = OF_MONEY; break;
+    case 9:  dispFrameId = OF_SILVER0 + dispAlt; break;
+    case 10: dispFrameId = OF_GOLD0 + dispAlt; break;
+    case 11: dispFrameId = OF_RING; break;
+    default: dispFrameId = OF_NONE; break;
     }
 }
 

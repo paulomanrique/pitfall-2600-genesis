@@ -173,6 +173,26 @@ int main(void)
         CHECK(livesPat == 0xA0, "treasure not lethal");
     }
 
+    /* ---- jump clearance: tight pixel boxes let Harry clear a log ---- */
+    {
+        game_init();
+        noGameScroll = 0;
+        randomv = 0x12;                  /* scene 2, objectType 2: rolling logs */
+        room_decode();
+        game_refresh_objects();
+        timerHi = 0x19;
+        xPosHarry = 124; yPosHarry = 24; /* mid-jump over the log */
+        patIdHarry = ID_KNEEING;         /* airborne pose: blank bottom rows */
+        jumpIndex = 10;
+        u8 sLo = scoreLo;
+        game_frame();
+        CHECK(patOfsHarry == 0 && scoreLo == sLo, "clears the log mid-jump");
+        yPosHarry = 31;                  /* barely off the ground: must hit */
+        jumpIndex = 10;
+        game_frame();
+        CHECK(patOfsHarry == 5, "grazing the log at low height still hits");
+    }
+
     /* ---- croco bounds: open vs closed jaws ---- */
     {
         game_init();

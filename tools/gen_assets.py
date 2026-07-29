@@ -254,6 +254,22 @@ def glyph_tiles(tiles, pat_bottom_up, fg, bg):
 
 # --------------------------------------------------------------- helpers
 
+def tight_box(pat_bottom_up):
+    """Pixel-tight box of a sprite pattern (patterns are stored bottom-up).
+    Returns (x0, x1, topOfs, botOfs): x in bit columns (bit7 = column 0),
+    line offsets from the sprite's top line. The 2600 collides per pixel;
+    these boxes make the port's AABB match the drawn pixels."""
+    n = len(pat_bottom_up)
+    rows = [i for i, b in enumerate(pat_bottom_up) if b]
+    if not rows:
+        return (0, 0, 0, 0)
+    ored = 0
+    for b in pat_bottom_up:
+        ored |= b
+    x0 = min(7 - b for b in range(8) if (ored >> b) & 1)
+    x1 = max(7 - b for b in range(8) if (ored >> b) & 1)
+    return (x0, x1, (n - 1) - max(rows), (n - 1) - min(rows))
+
 def pf_columns(b):
     """playfield byte written to PF0+PF1+PF2 -> 40 column bits (mirrored PF)."""
     left = []
@@ -293,9 +309,12 @@ def main():
     }
 
     # ---- Harry frames (22 rows; Harry8 overlaps BranchTab for row 21)
+    harry_boxes = []
     for i in range(9):
         col = climbCol if i >= 7 else runCol
-        defines[f"GT_HARRY{i}"] = sprite_tiles(tiles, g(f"Harry{i}", 22), col, PAL1, 3)
+        data = g(f"Harry{i}", 22)
+        defines[f"GT_HARRY{i}"] = sprite_tiles(tiles, data, col, PAL1, 3)
+        harry_boxes.append(tight_box(data))
 
     # ---- ground/underground object frames (16 rows each)
     obj_frames = [
@@ -310,8 +329,13 @@ def main():
         ("GT_SCORP0", "Scorpion0", "ScorpionColor"), ("GT_SCORP1", "Scorpion1", "ScorpionColor"),
         ("GT_WALL", "Wall", "WallColor"),
     ]
+    obj_tiles = []
+    obj_boxes = []
     for name, pat, colname in obj_frames:
-        defines[name] = sprite_tiles(tiles, g(pat, 16), objCols[colname], PAL2, 2)
+        data = g(pat, 16)
+        defines[name] = sprite_tiles(tiles, data, objCols[colname], PAL2, 2)
+        obj_tiles.append(defines[name])
+        obj_boxes.append(tight_box(data))
 
     # ---- branches (drawn as sprite behind the canopy edge)
     # kernel draws BranchTab[8..1] top->bottom (strips joining into the fork),
@@ -422,9 +446,18 @@ def main():
         cols += [39 - c for c in cols]
         trunkCols.append(sorted(cols))
 
-    # TIA sound freq -> PSG ch2 tone value for periodic-noise playback:
-    # TIA (AUDC=1): 31399.5/(f+1)/15 Hz; SN periodic noise: 3579545/(32*N)/15 Hz
+    # TIA AUDC=1 is a 4-bit poly pulse train with ~53% duty -- effectively a
+    # rough SQUARE at 31399.5/(f+1)/15 Hz. Two PSG mappings:
+    #  - tia2psgTone: direct square tone (N = 3579545/(32*freq) ~ 53.43*(f+1));
+    #    0 = fundamental below PSG range (use the noise path instead).
+    #    Values within ~1 semitone of the floor are clamped to 1023.
+    #  - tia2psg: ch2 value for the periodic-noise fallback (pitch = ch2/15),
+    #    which reaches the low death-dirge notes.
     tia2psg = [min(1023, round(3579545 * (f + 1) / (32 * 31399.5))) for f in range(32)]
+    tia2psgTone = []
+    for f in range(32):
+        n = round(53.43 * (f + 1))
+        tia2psgTone.append(min(n, 1023) if n <= 1085 else 0)
 
     # ------------------------------------------------------------- emit
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -463,7 +496,11 @@ extern const u8  trunkCols[4][8];
 extern const u8  trunkColCnt[4];
 extern const u8  crBytes[104];
 extern const u16 tia2psg[32];
+extern const u16 tia2psgTone[32];
 extern const u16 harryFrameTile[9];
+extern const u16 objFrameTile[17];
+extern const u8  objBoxTab[17][4];
+extern const u8  harryBoxTab[9][4];
 #endif
 """)
 
@@ -505,8 +542,19 @@ extern const u16 harryFrameTile[9];
                 ", ".join(str(len(t)) for t in trunkCols) + " };\n")
         c.write(c_bytes("crBytes", cr))
         c.write("const u16 tia2psg[32] = { " + ", ".join(str(v) for v in tia2psg) + " };\n")
+        c.write("const u16 tia2psgTone[32] = { " + ", ".join(str(v) for v in tia2psgTone) + " };\n")
         c.write("const u16 harryFrameTile[9] = { " +
                 ", ".join(str(defines[f"GT_HARRY{i}"]) for i in range(9)) + " };\n")
+        c.write("const u16 objFrameTile[17] = { " +
+                ", ".join(str(t) for t in obj_tiles) + " };\n")
+        c.write("const u8 objBoxTab[17][4] = {\n")
+        for b in obj_boxes:
+            c.write("  { %d, %d, %d, %d },\n" % b)
+        c.write("};\n")
+        c.write("const u8 harryBoxTab[9][4] = {\n")
+        for b in harry_boxes:
+            c.write("  { %d, %d, %d, %d },\n" % b)
+        c.write("};\n")
 
     print(f"gen_assets: {tiles.count} tiles, {len(asm.stream)} data bytes parsed -> src/gen/")
 

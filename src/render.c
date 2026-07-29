@@ -18,9 +18,11 @@
 /* VDP_setSpriteFull takes screen coordinates (adds 0x80 itself) */
 #define HWX(sx)  (sx)
 #define HWY(sy)  (sy)
-/* TIA players are drawn a few pixels right of their position value
- * (RESPx timing); playfield is not. Matches Stella side-by-side. */
-#define SPR_XOFS 3
+/* Player draw offset vs position value: pixel-measured as 0 against the
+ * reference (Harry face at x19-21 for xPos 16; log at 125-131 for 124).
+ * Note the original HMOVE-blanks 2600 x 0..7 every line; measurements of
+ * Stella captures must treat the first visible column as x=8. */
+#define SPR_XOFS 0
 
 #define VT_BASE   TILE_USER_INDEX
 #define VT_LIANA  (VT_BASE + GFX_TILE_COUNT)      /* 11 groups x 4 tiles */

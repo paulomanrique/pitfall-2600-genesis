@@ -29,8 +29,11 @@ compared against the reference ROM assembled from the disassembly
 
 ## Approximations to refine (M8 backlog)
 
-- Sprite x offset vs playfield: TIA players draw ~3 px right of their
-  position value; ported as a constant `SPR_XOFS 3`. Verify per object.
+- Sprite x offset vs playfield: pixel-measured as 0 (`SPR_XOFS 0`) against
+  the reference ROM. Beware when re-measuring: the original HMOVE-blanks
+  the first 8 pixels of every line, shifting any naive screenshot ruler.
+- The 8-px HMOVE blank bar on the left edge of the original picture is not
+  reproduced (the MD picture shows the full 160-px width).
 - Liana anchor x and per-line walk start (`LIANA_ANCHOR 75`, top line 32)
   calibrated visually, not cycle-derived; bob position matches the
   original's own approximation (`75 ± hmblAdd/4`).

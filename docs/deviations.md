@@ -1,0 +1,48 @@
+# Known deviations from the original
+
+Tracked differences between this port and Pitfall! (Atari 2600, NTSC),
+compared against the reference ROM assembled from the disassembly
+(`third_party/pitfall_ref.bin`, DASM) running in the RetroArch Stella core.
+
+## By design
+
+- **Collision detection.** The 2600 latches pixel-perfect hardware
+  collisions; the port uses bounding boxes calibrated to the sprite bands
+  (`latch_collisions` in `src/game.c`). Croco heads and hole/pit falls use
+  the original's literal `HoleBoundsTab` positional rules, so the tightest
+  gameplay checks are exact. Box extents for logs/fire/cobra/scorpion may
+  differ from pixel overlap by ~1 px at sprite edges.
+- **Sound timbre.** TIA channel 0 with AUDC=1 (4-bit poly) is approximated
+  by SN76489 periodic noise clocked by tone channel 2; pitches follow the
+  original divider table within ~1%. Contact blips (log graze, wall thump:
+  TIA channel 1) are a one-frame PSG tone tick. Volume balance is
+  best-effort.
+- **Vertical presentation.** Scanlines map 1:1; 192 content lines sit
+  centered in the MD's 224, so the picture has small top/bottom borders
+  where the 2600 fills its whole raster. Proportions and speeds in
+  pixels/frame are identical; the image is ~14% smaller on screen than an
+  Atari stretched full-frame. (A future enhancement phase could stretch,
+  at the cost of non-integer scaling.)
+- **Screensaver.** The 2600 color-cycling screensaver (SCREENSAVER build
+  switch) is not implemented.
+- **Reset.** START maps to the console RESET switch (full reinit).
+
+## Approximations to refine (M8 backlog)
+
+- Sprite x offset vs playfield: TIA players draw ~3 px right of their
+  position value; ported as a constant `SPR_XOFS 3`. Verify per object.
+- Liana anchor x and per-line walk start (`LIANA_ANCHOR 75`, top line 32)
+  calibrated visually, not cycle-derived; bob position matches the
+  original's own approximation (`75 ± hmblAdd/4`).
+- Ladder drawn as a repeating 2-on/2-off rung tile; the original's rung
+  phase shifts slightly across the three kernel bands.
+- Copyright banner scroll animation window ported from the pointer math;
+  the exact glyph rows at window edges during the death scroll are
+  unverified against frame captures.
+- Band boundary lines were snapped to the tile grid (±3 scanlines) —
+  score/timer rows, canopy 32..63, dirt 112..127, ceiling 128..143,
+  cave 144..175, copyright 176..191.
+- Canopy underside: branch forks show through the scallop gaps via
+  plane-B/priority; the original's fork visibility is slightly wider.
+- Palette: hand-tuned against Stella captures, quantized to MD 3-bit
+  channels; jungle/dirt hues are close but not colorimetric.

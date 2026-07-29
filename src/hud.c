@@ -5,7 +5,8 @@
  */
 #include "game.h"
 
-#define HUD_COL   12         /* score/timer slots at tile cols 12..23 */
+#define HUD_COL   4          /* score/timer slots at tile cols 4..15, matching
+                              * the original's positions (lives at 2600 x~14) */
 #define CR_ROW0   22
 
 extern u16 vtCr(u8 slot, u8 idx);
@@ -17,15 +18,13 @@ static u8  lastScore[3] = { 0xFF, 0xFF, 0xFF };
 static u8  lastTimer[2] = { 0xFF, 0xFF };
 static u8  lastLives = 0xFF;
 static u8  lastCrY = 0xFF;
-static u32 crBuf[24 * 8];
+static u32 crBuf[12 * 8];
 
 static void put_glyph(u8 slot, u8 row0, u16 tileBase)
 {
     u8 x = HUD_COL + slot * 2;
-    render_set_cell(row0,     x,     TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase));
-    render_set_cell(row0,     x + 1, TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase + 1));
-    render_set_cell(row0 + 1, x,     TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase + 2));
-    render_set_cell(row0 + 1, x + 1, TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase + 3));
+    render_set_cell(row0, x,     TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase));
+    render_set_cell(row0, x + 1, TILE_ATTR_FULL(PAL0, 0, 0, 0, TILE_USER_INDEX + tileBase + 1));
 }
 
 void hud_init(void)
@@ -70,12 +69,12 @@ static void draw_timer(void)
 }
 
 /* copyright window: 8 rows starting at offset y within each slot's column of
- * the banner bitmap; glyph bytes are stored bottom-up */
+ * the banner bitmap; glyph bytes are stored bottom-up; 1 scanline per row */
 static void draw_copyright(u8 y)
 {
     for (u8 k = 0; k < 6; k++) {
-        for (u8 r = 0; r < 16; r++) {            /* doubled rows */
-            u8 b = crBytes[16 * k + y + (7 - (r >> 1))];
+        for (u8 r = 0; r < 8; r++) {
+            u8 b = crBytes[16 * k + y + (7 - r)];
             u32 left = 0, right = 0;
             for (u8 bit = 0; bit < 4; bit++) {
                 u8 on = (b >> (7 - bit)) & 1;
@@ -85,12 +84,11 @@ static void draw_copyright(u8 y)
                 u8 on = (b >> (7 - bit)) & 1;
                 right = (right << 8) | (on ? 0x88 : 0x55);
             }
-            u8 t = (r < 8) ? 0 : 2;              /* TL/TR then BL/BR */
-            crBuf[(k * 4 + t) * 8 + (r & 7)]     = left;
-            crBuf[(k * 4 + t + 1) * 8 + (r & 7)] = right;
+            crBuf[(k * 2) * 8 + r]     = left;
+            crBuf[(k * 2 + 1) * 8 + r] = right;
         }
     }
-    VDP_loadTileData(crBuf, vtCr(0, 0), 24, DMA_QUEUE);
+    VDP_loadTileData(crBuf, vtCr(0, 0), 12, DMA_QUEUE);
 }
 
 void hud_frame(void)

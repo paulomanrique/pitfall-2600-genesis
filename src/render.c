@@ -18,6 +18,9 @@
 /* VDP_setSpriteFull takes screen coordinates (adds 0x80 itself) */
 #define HWX(sx)  (sx)
 #define HWY(sy)  (sy)
+/* TIA players are drawn a few pixels right of their position value
+ * (RESPx timing); playfield is not. Matches Stella side-by-side. */
+#define SPR_XOFS 3
 
 #define VT_BASE   TILE_USER_INDEX
 #define VT_LIANA  (VT_BASE + GFX_TILE_COUNT)      /* 11 groups x 4 tiles */
@@ -35,7 +38,7 @@ static u32 lianaBuf[44 * 8];
 static u8  lastPf2[8];          /* pit-band change detection */
 static u32 dirtyRows;           /* bit r = content row r needs a row DMA */
 
-u16 vtCr(u8 slot, u8 idx) { return VT_CR + slot * 4 + idx; }
+u16 vtCr(u8 slot, u8 idx) { return VT_CR + slot * 2 + idx; }
 
 /* single write path for plane cells: everything (room bands, HUD digits)
  * goes through the RAM map, flushed as row DMAs -- no write-order races */
@@ -95,7 +98,7 @@ static void update_pit_rows(void)
         mapBuf[17][c] = t17;
     }
     if (ladderFlag)
-        for (u8 r = 16; r < 22; r++)
+        for (u8 r = 16; r < 21; r++)    /* stops above the cave floor strip */
             mapBuf[r][LADDER_X / 4] = A_BG(GT_LADDER);
     dirtyRows |= 0x3C000;               /* rows 14..17 */
 }
@@ -109,25 +112,25 @@ static void rebuild_room(void)
         mapBuf[4][c] = mapBuf[5][c] = mapBuf[6][c] = A_BG_HI(GT_SOL_LEAVES);
         mapBuf[7][c] = A_BG_HI(GT_SCALLOP + leafMask[treePat][c]);
     }
-    /* rows 8-13: jungle air + tree trunks */
+    /* rows 8-13: jungle air (transparent -> plane B green) + tree trunks */
     for (u8 r = 8; r < 14; r++)
         for (u8 c = 0; c < 40; c++)
-            mapBuf[r][c] = A_BG(GT_SOL_GREEN);
+            mapBuf[r][c] = 0;
     for (u8 i = 0; i < trunkColCnt[treePat]; i++)
         for (u8 r = 8; r < 14; r++)
             mapBuf[r][trunkCols[treePat][i]] = A_BG(GT_SOL_WOOD);
-    /* rows 18-21: cave */
+    /* rows 18-21: cave; the cave floor strip shows at the bottom */
     for (u8 r = 18; r < 22; r++)
         for (u8 c = 0; c < 40; c++)
             mapBuf[r][c] = A_BG(GT_SOL_BLACK);
+    for (u8 c = 0; c < 40; c++)
+        mapBuf[21][c] = A_BG(GT_SPLIT_DIRT_BLACK_BOT + 3);  /* 4 dirt lines */
     /* rows 22-23: copyright strip (dynamic tiles at fixed cells) */
     for (u8 c = 0; c < 40; c++)
         mapBuf[22][c] = mapBuf[23][c] = A_BG(GT_SOL_BLACK);
     for (u8 k = 0; k < 6; k++) {
-        mapBuf[22][14 + k * 2]     = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 0));
-        mapBuf[22][14 + k * 2 + 1] = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 1));
-        mapBuf[23][14 + k * 2]     = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 2));
-        mapBuf[23][14 + k * 2 + 1] = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 3));
+        mapBuf[22][4 + k * 2]     = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 0));
+        mapBuf[22][4 + k * 2 + 1] = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 1));
     }
     dirtyRows |= 0xFC3FF0;          /* rows 4..13 and 18..23 */
     lastPf2[0] ^= 0xFF;             /* force pit-row refresh */
@@ -177,6 +180,9 @@ void render_init(void)
     PAL_setColors(0, pal_full, 64, DMA);
     VDP_loadTileData(gfx_tiles, VT_BASE, GFX_TILE_COUNT, DMA);
     VDP_setBackgroundColor(0);
+    /* plane B: green backdrop behind the jungle bands (rows 0-13), so the
+     * canopy scallop can keep transparent gaps over the branch sprites */
+    VDP_fillTileMapRect(BG_B, A_BG(GT_SOL_GREEN), 0, 2, 64, 14);
     /* score/timer rows: green backdrop for the HUD glyph cells */
     for (u8 r = 0; r < 4; r++)
         for (u8 c = 0; c < 40; c++)
@@ -207,7 +213,7 @@ void render_frame(void)
     s16 harryTop = (s16)HARRY_Y0 + yPosHarry + patOfsHarry;
 
     /* Harry */
-    VDP_setSpriteFull(si, HWX(MDX(xPosHarry)), HWY(MDY(harryTop)),
+    VDP_setSpriteFull(si, HWX(MDX(xPosHarry + SPR_XOFS)), HWY(MDY(harryTop)),
                       SPRITE_SIZE(2, 3),
                       TILE_ATTR_FULL(PAL1, 0, 0, reflectHarry,
                                      TILEA(harryFrameTile[patIdHarry])),
@@ -221,7 +227,7 @@ void render_frame(void)
     if (haveObj) {
         const u8 *offs = copyOffs[nusize1 < 7 ? nusize1 : 0];
         for (u8 i = 0; i < 3 && offs[i] != 0xFF; i++) {
-            VDP_setSpriteFull(si, HWX(MDX((u8)(xPosObject + offs[i]))),
+            VDP_setSpriteFull(si, HWX(MDX((u8)(xPosObject + offs[i]) + SPR_XOFS)),
                               HWY(MDY(objY)), SPRITE_SIZE(2, 2),
                               TILE_ATTR_FULL(PAL2, 0, 0, 0, TILEA(objTile)),
                               si + 1);
@@ -231,16 +237,16 @@ void render_frame(void)
 
     /* underground: brick wall (ladder rooms) or scorpion */
     if (wallInScene) {
-        VDP_setSpriteFull(si, HWX(MDX(xPosScorpion)), HWY(MDY(WALL_TOP)),
+        VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)), HWY(MDY(WALL_TOP)),
                           SPRITE_SIZE(2, 2),
                           TILE_ATTR_FULL(PAL2, 0, 0, 0, TILEA(GT_WALL)), si + 1);
         si++;
-        VDP_setSpriteFull(si, HWX(MDX(xPosScorpion)), HWY(MDY(WALL_TOP + 16)),
+        VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)), HWY(MDY(WALL_TOP + 16)),
                           SPRITE_SIZE(2, 2),
                           TILE_ATTR_FULL(PAL2, 0, 0, 0, TILEA(GT_WALL)), si + 1);
         si++;
     } else {
-        VDP_setSpriteFull(si, HWX(MDX(xPosScorpion)), HWY(MDY(SCORP_TOP)),
+        VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)), HWY(MDY(SCORP_TOP)),
                           SPRITE_SIZE(2, 2),
                           TILE_ATTR_FULL(PAL2, 0, 0, reflectScorpion,
                                          TILEA((xPosScorpion & 1) ? GT_SCORP1

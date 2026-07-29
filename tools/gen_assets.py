@@ -160,11 +160,11 @@ TIA_RGB = {
     0x00: (0, 0, 0),        0x04: (42, 42, 42),     0x06: (72, 72, 72),
     0x0C: (200, 200, 200),  0x0E: (240, 240, 240),
     0x10: (72, 44, 0),      0x12: (100, 64, 8),     0x13: (108, 70, 12),
-    0x14: (124, 84, 20),    0x18: (168, 128, 48),   0x1E: (252, 224, 120),
+    0x14: (124, 92, 20),    0x18: (196, 176, 60),   0x1E: (252, 224, 120),
     0x2E: (252, 188, 92),   0x3E: (252, 164, 124),
     0x42: (116, 24, 24),    0x48: (168, 60, 60),    0x4A: (224, 104, 120),
     0xA4: (64, 84, 184),    0xC8: (112, 180, 84),
-    0xD0: (16, 76, 16),     0xD2: (24, 100, 24),    0xD6: (68, 160, 68),
+    0xD0: (16, 76, 16),     0xD2: (24, 100, 24),    0xD6: (108, 184, 76),
 }
 
 def vdp_color(tia):
@@ -236,7 +236,8 @@ def split_tile(tiles, top, bot, k):
     return tiles.add_tile([[top if y < k else bot] * 8 for y in range(8)])
 
 def glyph_tiles(tiles, pat_bottom_up, fg, bg):
-    """8x8 2600 glyph doubled 2x2 -> 16x16 = 4 tiles [TL,TR,BL,BR]."""
+    """8x8 2600 glyph -> 16x8 MD (single scanline per row, like ShowDigits)
+    = 2 tiles [L,R]."""
     rows = []
     for r in range(8):
         b = pat_bottom_up[7 - r]
@@ -244,12 +245,11 @@ def glyph_tiles(tiles, pat_bottom_up, fg, bg):
         for bit in range(7, -1, -1):
             v = fg if (b >> bit) & 1 else bg
             row += [v, v]
-        rows += [row, row]
+        rows.append(row)
     first = tiles.count
-    for rt in range(2):
-        for ct in range(2):
-            px = [[rows[rt * 8 + y][ct * 8 + x] for x in range(8)] for y in range(8)]
-            tiles.add_tile(px)
+    for ct in range(2):
+        px = [[rows[y][ct * 8 + x] for x in range(8)] for y in range(8)]
+        tiles.add_tile(px)
     return first
 
 # --------------------------------------------------------------- helpers
@@ -313,12 +313,12 @@ def main():
     for name, pat, colname in obj_frames:
         defines[name] = sprite_tiles(tiles, g(pat, 16), objCols[colname], PAL2, 2)
 
-    # ---- branches (9 rows, BROWN-2), drawn as sprite behind the canopy
+    # ---- branches (drawn as sprite behind the canopy edge)
+    # kernel draws BranchTab[8..1] top->bottom (strips joining into the fork),
+    # so rows [1..8] are already bottom-up
     branch = g("BranchTab", 9)
     wood = asm.eval("BROWN") - 2
-    defines["GT_BRANCH"] = sprite_tiles(tiles, branch[::-1], bytes([wood]) * 9, PAL1, 2)
-    # BranchTab is listed top-down (kernel indexes it forward); sprite_tiles
-    # expects bottom-up, hence the [::-1].
+    defines["GT_BRANCH"] = sprite_tiles(tiles, branch[1:9], bytes([wood]) * 8, PAL1, 2)
 
     # ---- solid background tiles
     for name, idx in [("GT_SOL_GREEN", BG["green"]), ("GT_SOL_LEAVES", BG["leaves"]),
@@ -327,12 +327,14 @@ def main():
                       ("GT_SOL_BROWN", BG["brown"])]:
         defines[name] = solid_tile(tiles, idx)
 
-    # ---- canopy scallop tiles: 16 masks x (leaves over green), 2 lines/PF row
+    # ---- canopy scallop tiles: 16 masks, 2 lines/PF row; gaps are
+    # TRANSPARENT so branch sprites show through (plane B holds the green),
+    # reproducing the TIA playfield-priority trick
     first = tiles.count
     for mask in range(16):
         px = []
         for r in range(4):
-            c = BG["leaves"] if (mask >> r) & 1 else BG["green"]
+            c = BG["leaves"] if (mask >> r) & 1 else 0
             px += [[c] * 8, [c] * 8]
         tiles.add_tile(px)
     defines["GT_SCALLOP"] = first   # + column mask 0..15

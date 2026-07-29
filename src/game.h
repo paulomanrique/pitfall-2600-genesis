@@ -86,10 +86,12 @@
 #define SCORP_TOP    156   /* scorpion band: 16 rows */
 #define WALL_TOP     141   /* wall: 32 rows (16-row pattern x2) */
 #define LIANA_TOP    32
-#define LIANA_ANCHOR 75
-#define LADDER_X     72    /* 2600 x of ladder left edge (8 px wide, 72-79:
-                            * measured from the original -- one PF pixel left
-                            * of the hole at 76-83) */
+#define LIANA_ANCHOR 78    /* ball x carried over from the ladder RESBL
+                            * (cycle-derived); HMCLR holds it until the K1
+                            * per-line walk starts */
+#define LADDER_X     78    /* ball at 2600 x 78-81, cycle-derived from
+                            * ContKernel (centered under Harry's climb x=76,
+                            * sprite 76-83) */
 
 /* ---- game state (names follow the disassembly) ---- */
 extern u8 livesPat, randomv, random2, joystick, fireButton;

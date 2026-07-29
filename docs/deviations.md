@@ -1,5 +1,14 @@
 # Known deviations from the original
 
+Method note: horizontal positions are **derived from the disassembly's
+cycle timing**, not calibrated from captures — `CalcPosX` places players at
+exactly their position value (the +1 entry and the `eor #7` HMOVE nibble
+cancel the strobe/delay constants), and the ladder ball lands at x 78-81
+(RESBL at cycle 45 → clock 135−68+4 = 71, then HMBL $90 = +7 right, 4
+clocks wide). Screenshots of the rebuilt reference ROM are used only to
+*verify* derivations; note the original HMOVE-blanks 2600 x 0..7 every
+line, which skews naive screenshot rulers.
+
 Tracked differences between this port and Pitfall! (Atari 2600, NTSC),
 compared against the reference ROM assembled from the disassembly
 (`third_party/pitfall_ref.bin`, DASM) running in the RetroArch Stella core.
@@ -34,11 +43,9 @@ compared against the reference ROM assembled from the disassembly
   the first 8 pixels of every line, shifting any naive screenshot ruler.
 - The 8-px HMOVE blank bar on the left edge of the original picture is not
   reproduced (the MD picture shows the full 160-px width).
-- Liana anchor x and per-line walk start (`LIANA_ANCHOR 75`, top line 32)
-  calibrated visually, not cycle-derived; bob position matches the
-  original's own approximation (`75 ± hmblAdd/4`).
-- Ladder drawn as a repeating 2-on/2-off rung tile; the original's rung
-  phase shifts slightly across the three kernel bands.
+- Ladder rung phase: drawn as a repeating 2-on/2-off tile; the original's
+  phase shifts slightly across the three kernel bands. (Position and width
+  are cycle-derived, not approximated: ball at x 78-81.)
 - Copyright banner scroll animation window ported from the pointer math;
   the exact glyph rows at window edges during the death scroll are
   unverified against frame captures.

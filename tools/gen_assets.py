@@ -354,9 +354,22 @@ def main():
             firsts.append(split_tile(tiles, b, a, k))      # a on bottom
         defines[f"GT_SPLIT_{pname}_BOT"] = firsts[0]
 
-    # ---- ladder tile (brown rungs on black, 2-on/2-off)
-    defines["GT_LADDER"] = tiles.add_tile(
-        [[BG["brown"]] * 8 if y in (0, 1, 4, 5) else [BG["black"]] * 8 for y in range(8)])
+    # ---- ladder tiles (brown rungs on black, 2-on/2-off). The ball sits at
+    # 2600 x 78-81 (cycle-derived from ContKernel: RESBL ends cycle 45 ->
+    # clock 135-68+4 = 71, then HMBL $90 moves it right 7; 4 clocks wide),
+    # i.e. MD px 156-163: right half of tile col 19 + left half of col 20.
+    def ladder_tile(left_half):
+        px = []
+        for y in range(8):
+            on = y in (0, 1, 4, 5)
+            row = [BG["black"]] * 8
+            if on:
+                for i in range(4):
+                    row[i if left_half else 4 + i] = BG["brown"]
+            px.append(row)
+        return tiles.add_tile(px)
+    defines["GT_LADDER_L"] = ladder_tile(False)   # rungs in the right half
+    defines["GT_LADDER_R"] = ladder_tile(True)    # rungs in the left half
 
     # ---- HUD digits (16x16, text on green) + colon + space + lives bars
     digit_names = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven",

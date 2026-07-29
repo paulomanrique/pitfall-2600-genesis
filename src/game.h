@@ -87,7 +87,9 @@
 #define WALL_TOP     141   /* wall: 32 rows (16-row pattern x2) */
 #define LIANA_TOP    32
 #define LIANA_ANCHOR 75
-#define LADDER_X     76    /* 2600 x of ladder column (4 px wide) */
+#define LADDER_X     72    /* 2600 x of ladder left edge (8 px wide, 72-79:
+                            * measured from the original -- one PF pixel left
+                            * of the hole at 76-83) */
 
 /* ---- game state (names follow the disassembly) ---- */
 extern u8 livesPat, randomv, random2, joystick, fireButton;

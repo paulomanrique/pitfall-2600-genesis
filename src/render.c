@@ -100,8 +100,10 @@ static void update_pit_rows(void)
         mapBuf[17][c] = t17;
     }
     if (ladderFlag)
-        for (u8 r = 16; r < 21; r++)    /* stops above the cave floor strip */
-            mapBuf[r][LADDER_X / 4] = A_BG(GT_LADDER);
+        for (u8 r = 16; r < 21; r++) {  /* stops above the cave floor strip */
+            mapBuf[r][LADDER_X / 4]     = A_BG(GT_LADDER);
+            mapBuf[r][LADDER_X / 4 + 1] = A_BG(GT_LADDER);
+        }
     dirtyRows |= 0x3C000;               /* rows 14..17 */
 }
 

@@ -1,0 +1,32 @@
+# build.ps1 — builds the ROM with SGDK (Windows / PowerShell).
+# Usage:  .\build.ps1          (build)
+#         .\build.ps1 clean    (clean)
+
+param([string]$target = "")
+
+$repo = $PSScriptRoot
+
+# fetch the disassembly + regenerate assets when missing
+if ($target -eq "") {
+    if (-not (Test-Path "$repo\third_party\pitfall.asm")) {
+        & "$repo\tools\fetch_asm.ps1"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+    }
+    if (-not (Test-Path "$repo\src\gen\assets.c")) {
+        python "$repo\tools\gen_assets.py"
+        if ($LASTEXITCODE -ne 0) { exit 1 }
+    }
+}
+
+$env:GDK     = "C:/SGDK"
+$env:GDK_WIN = "C:\SGDK"
+$jdk = Get-ChildItem "$env:ProgramFiles\Eclipse Adoptium\jdk-21*\bin\java.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($jdk) { $env:JAVA_HOME = $jdk.Directory.Parent.FullName }
+$env:Path = "C:\SGDK\bin;$env:JAVA_HOME\bin;" + $env:Path
+
+& "C:\SGDK\bin\make.exe" -f "C:\SGDK\makefile.gen" $target
+if ($LASTEXITCODE -eq 0 -and $target -eq "") {
+    $r = Get-Item out\rom.bin
+    Write-Host ("OK -> out/rom.bin ({0} KB)" -f [math]::Round($r.Length/1KB))
+}
+exit $LASTEXITCODE

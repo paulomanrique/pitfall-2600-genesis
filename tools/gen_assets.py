@@ -1,0 +1,497 @@
+#!/usr/bin/env python3
+"""Build-time asset generator.
+
+Parses third_party/pitfall.asm (Thomas Jentzsch's commented disassembly,
+romhacking.net doc 521 -- downloaded by tools/fetch_asm.ps1, gitignored) and
+emits src/gen/assets.c / assets.h with:
+  - Mega Drive 4bpp tiles for all sprites, digits and background patterns
+    (2600 pixels doubled horizontally: 1 px -> 2 MD px),
+  - the four CRAM palettes,
+  - raw logic tables (jump curve, hole bounds, sound sequences, ...).
+
+No original data is committed to git; this runs on the user's local copy.
+Anchored on labels: a missing label is a hard error, never a silent skip.
+"""
+import re, sys, os
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+ASM = REPO / "third_party" / "pitfall.asm"
+OUT_DIR = REPO / "src" / "gen"
+
+SWITCHES = {"OPTIMIZE": 0, "FILL_OPT": 1, "SCREENSAVER": 1, "TRAINER": 0, "NTSC": 1}
+
+# ---------------------------------------------------------------- parsing
+
+class Asm:
+    def __init__(self, text):
+        self.equates = {}
+        self.labels = {}      # name -> stream offset
+        self.stream = bytearray()
+        self.byte_exprs = []  # parallel to stream: raw expr strings (for <Name tables)
+        self._parse(text)
+
+    def _parse(self, text):
+        cond = [True]   # IF/ELSE/ENDIF stack
+        in_mac = False
+        for raw in text.splitlines():
+            line = raw.split(";", 1)[0].rstrip()
+            if not line.strip():
+                continue
+            stripped = line.strip()
+            up = stripped.upper()
+            if up.startswith("MAC "):
+                in_mac = True; continue
+            if up == "ENDM":
+                in_mac = False; continue
+            if in_mac:
+                continue
+            if up.startswith("IF ") or up.startswith("IFCONST"):
+                cond.append(all(cond) and self._cond(stripped[2:].strip()))
+                continue
+            if up == "ELSE":
+                cond[-1] = (not cond[-1]) and all(cond[:-1]); continue
+            if up == "ENDIF":
+                cond.pop(); continue
+            if not all(cond):
+                continue
+            # equate:  NAME = expr   (column 0)
+            m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$", line)
+            if m and not line[0].isspace():
+                self.equates[m.group(1)] = m.group(2).strip()
+                continue
+            # label at column 0 ("Name:", "Name", "Name SUBROUTINE")
+            m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):?(\s+SUBROUTINE)?\s*$", line)
+            if m and not line[0].isspace():
+                self.labels[m.group(1)] = len(self.stream)
+                continue
+            # data directives (may be indented)
+            m = re.match(r"^\s*\.?(byte|word|ds)(\.w)?\s+(.*)$", line, re.I)
+            if m:
+                kind = m.group(1).lower()
+                args = [a.strip() for a in m.group(3).split(",")]
+                if kind == "ds":
+                    n = self.eval(args[0])
+                    val = self.eval(args[1]) if len(args) > 1 else 0
+                    width = 2 if m.group(2) else 1
+                    for _ in range(n * width):
+                        self.stream.append(val & 0xFF)
+                        self.byte_exprs.append(None)
+                elif kind == "byte":
+                    for a in args:
+                        try:
+                            v = self.eval(a)
+                        except KeyError:
+                            v = 0   # forward label ref -- value unused, size matters
+                        self.stream.append(v & 0xFF)
+                        self.byte_exprs.append(a)
+                elif kind == "word":
+                    for a in args:
+                        try:
+                            v = self.eval(a)
+                        except KeyError:
+                            v = 0   # forward label ref -- value unused, size matters
+                        self.stream.append(v & 0xFF); self.byte_exprs.append(a)
+                        self.stream.append((v >> 8) & 0xFF); self.byte_exprs.append(None)
+                continue
+            # anything else: code / directives we don't need
+
+    def _cond(self, expr):
+        m = re.match(r"^(.+?)\s*(!=|==?)\s*(.+)$", expr)
+        if m:
+            a, op, b = self.eval(m.group(1)), m.group(2), self.eval(m.group(3))
+            return (a != b) if op == "!=" else (a == b)
+        return bool(self.eval(expr))
+
+    def eval(self, expr):
+        expr = expr.strip()
+        if expr.startswith("<"):
+            return self._pyeval(expr[1:]) & 0xFF
+        if expr.startswith(">"):
+            return (self._pyeval(expr[1:]) >> 8) & 0xFF
+        return self._pyeval(expr)
+
+    def _pyeval(self, expr):
+        e = expr.replace("[", "(").replace("]", ")")
+        e = re.sub(r"\$([0-9a-fA-F]+)", lambda m: str(int(m.group(1), 16)), e)
+        e = re.sub(r"%([01]+)", lambda m: str(int(m.group(1), 2)), e)
+        names = {}
+        for name in set(re.findall(r"[A-Za-z_][A-Za-z0-9_]*", e)):
+            names[name] = self._resolve(name)
+        return eval(e, {"__builtins__": {}}, names)
+
+    def _resolve(self, name):
+        if name in self.equates:
+            v = self.equates[name]
+            if not isinstance(v, int):
+                self.equates[name] = 0  # break recursion guard
+                self.equates[name] = self.eval(v)
+            return self.equates[name]
+        if name in self.labels:
+            return self.labels[name]
+        if name in SWITCHES:
+            return SWITCHES[name]
+        raise KeyError(f"unresolved symbol: {name}")
+
+    def get(self, label, count):
+        if label not in self.labels:
+            sys.exit(f"gen_assets: label '{label}' not found in {ASM.name} -- "
+                     "mirror layout changed? Check tools/fetch_asm.ps1 source.")
+        off = self.labels[label]
+        if off + count > len(self.stream):
+            sys.exit(f"gen_assets: label '{label}' + {count} exceeds data stream")
+        return bytes(self.stream[off:off + count])
+
+    def get_names(self, label, count):
+        """Names of `.byte <Name` entries (for pointer tables)."""
+        off = self.labels[label]
+        out = []
+        for i in range(count):
+            e = self.byte_exprs[off + i]
+            m = re.match(r"^<\s*([A-Za-z_][A-Za-z0-9_]*)", e or "")
+            out.append(m.group(1) if m else None)
+        return out
+
+# ------------------------------------------------------------ TIA colors
+
+# Approximate NTSC TIA palette entries for every value the game uses
+# (verified/tweaked against Stella side-by-side; MD only keeps 3 bits/channel).
+TIA_RGB = {
+    0x00: (0, 0, 0),        0x04: (42, 42, 42),     0x06: (72, 72, 72),
+    0x0C: (200, 200, 200),  0x0E: (240, 240, 240),
+    0x10: (72, 44, 0),      0x12: (100, 64, 8),     0x13: (108, 70, 12),
+    0x14: (124, 84, 20),    0x18: (168, 128, 48),   0x1E: (252, 224, 120),
+    0x2E: (252, 188, 92),   0x3E: (252, 164, 124),
+    0x42: (116, 24, 24),    0x48: (168, 60, 60),    0x4A: (224, 104, 120),
+    0xA4: (64, 84, 184),    0xC8: (112, 180, 84),
+    0xD0: (16, 76, 16),     0xD2: (24, 100, 24),    0xD6: (68, 160, 68),
+}
+
+def vdp_color(tia):
+    r, g, b = TIA_RGB[tia]
+    return ((b >> 5) << 9) | ((g >> 5) << 5) | ((r >> 5) << 1)
+
+# palette layout (index -> TIA value); index 0 = transparent/backdrop
+PAL0 = [0x00, 0xD6, 0xD2, 0x10, 0x18, 0x00, 0xA4, 0x14, 0x0C]          # background
+PAL1 = [0x00, 0xD2, 0xC8, 0x4A, 0x12, 0x10, 0x13]                      # Harry+liana+branch
+PAL2 = [0x00, 0x12, 0x10, 0x3E, 0x2E, 0x00, 0x04, 0x42, 0xD0, 0x06, 0x0E, 0x1E]  # objects
+PAL3 = [0x00]                                                          # spare
+
+# background palette indices (into PAL0)
+BG = {"trans": 0, "green": 1, "leaves": 2, "wood": 3, "dirt": 4, "black": 5,
+      "blue": 6, "brown": 7, "text": 8}
+
+def pal_index(pal, tia):
+    try:
+        return pal.index(tia, 1)
+    except ValueError:
+        sys.exit(f"gen_assets: TIA color ${tia:02x} missing from palette {pal}")
+
+# ------------------------------------------------------------- tile emit
+
+class Tiles:
+    def __init__(self):
+        self.words = []   # u32 per tile row, 8 rows per tile
+        self.count = 0
+    def add_tile(self, pixels):
+        """pixels: 8 rows x 8 cols of palette indices"""
+        for row in pixels:
+            w = 0
+            for px in row:
+                w = (w << 4) | (px & 0xF)
+            self.words.append(w)
+        self.count += 1
+        return self.count - 1
+
+def sprite_tiles(tiles, pat_bottom_up, col_bottom_up, pal, h_tiles):
+    """2600 8px-wide sprite -> MD 16 x (8*h_tiles) sprite tiles (column-major).
+    Returns first tile index. Rows beyond the pattern are blank."""
+    H = h_tiles * 8
+    rows = []
+    n = len(pat_bottom_up)
+    for r in range(H):
+        i = n - 1 - r          # pattern stored bottom-up
+        if 0 <= i < n:
+            b = pat_bottom_up[i]
+            c = pal_index(pal, col_bottom_up[i]) if b else 0
+            row = []
+            for bit in range(7, -1, -1):
+                v = c if (b >> bit) & 1 else 0
+                row += [v, v]
+        else:
+            row = [0] * 16
+        rows.append(row)
+    first = tiles.count
+    for colt in range(2):                 # column-major tile order
+        for rowt in range(h_tiles):
+            px = [[rows[rowt * 8 + y][colt * 8 + x] for x in range(8)] for y in range(8)]
+            tiles.add_tile(px)
+    return first
+
+def solid_tile(tiles, idx):
+    return tiles.add_tile([[idx] * 8 for _ in range(8)])
+
+def split_tile(tiles, top, bot, k):
+    """8x8 tile: rows 0..k-1 = top color, rows k..7 = bottom color."""
+    return tiles.add_tile([[top if y < k else bot] * 8 for y in range(8)])
+
+def glyph_tiles(tiles, pat_bottom_up, fg, bg):
+    """8x8 2600 glyph doubled 2x2 -> 16x16 = 4 tiles [TL,TR,BL,BR]."""
+    rows = []
+    for r in range(8):
+        b = pat_bottom_up[7 - r]
+        row = []
+        for bit in range(7, -1, -1):
+            v = fg if (b >> bit) & 1 else bg
+            row += [v, v]
+        rows += [row, row]
+    first = tiles.count
+    for rt in range(2):
+        for ct in range(2):
+            px = [[rows[rt * 8 + y][ct * 8 + x] for x in range(8)] for y in range(8)]
+            tiles.add_tile(px)
+    return first
+
+# --------------------------------------------------------------- helpers
+
+def pf_columns(b):
+    """playfield byte written to PF0+PF1+PF2 -> 40 column bits (mirrored PF)."""
+    left = []
+    left += [(b >> (4 + i)) & 1 for i in range(4)]        # PF0 bits 4..7
+    left += [(b >> (7 - i)) & 1 for i in range(8)]        # PF1 bits 7..0
+    left += [(b >> i) & 1 for i in range(8)]              # PF2 bits 0..7
+    return left + left[::-1]
+
+def pf2_columns(b):
+    """PF2 byte -> 16 column bits (cols 12..27 of the 40-col screen)."""
+    left = [(b >> i) & 1 for i in range(8)]
+    return left + left[::-1]
+
+# ------------------------------------------------------------------ main
+
+def main():
+    if not ASM.exists():
+        sys.exit(f"gen_assets: {ASM} missing -- run tools/fetch_asm.ps1 first")
+    asm = Asm(ASM.read_text(encoding="utf-8", errors="replace"))
+
+    g = asm.get
+    tiles = Tiles()
+    defines = {}   # NAME -> tile index
+
+    # ---- sprite color tables
+    runCol   = g("RunColTab", 22)     # [21] overlaps SoundTab ($13)
+    climbCol = g("ClimbColTab", 22)
+    wallCol  = g("WallColor", 16)     # 14 + RingColor overlap
+    ringCol  = g("RingColor", 16)     # 2 + GoldBarColor overlap
+    goldCol  = g("GoldBarColor", 17)[1:]   # used via <GoldBarColor+1
+    objCols = {
+        "LogColor": g("LogColor", 16), "FireColor": g("FireColor", 16),
+        "CobraColor": g("CobraColor", 16), "CrocoColor": g("CrocoColor", 16),
+        "MoneyBagColor": g("MoneyBagColor", 16), "ScorpionColor": g("ScorpionColor", 16),
+        "WallColor": wallCol, "RingColor": ringCol,
+        "GoldBarColor": goldCol, "SilverBarColor": g("SilverBarColor", 16),
+    }
+
+    # ---- Harry frames (22 rows; Harry8 overlaps BranchTab for row 21)
+    for i in range(9):
+        col = climbCol if i >= 7 else runCol
+        defines[f"GT_HARRY{i}"] = sprite_tiles(tiles, g(f"Harry{i}", 22), col, PAL1, 3)
+
+    # ---- ground/underground object frames (16 rows each)
+    obj_frames = [
+        ("GT_LOG0", "Log0", "LogColor"), ("GT_LOG1", "Log1", "LogColor"),
+        ("GT_FIRE0", "Fire0", "FireColor"), ("GT_FIRE1", "Fire1", "FireColor"),
+        ("GT_COBRA0", "Cobra0", "CobraColor"), ("GT_COBRA1", "Cobra1", "CobraColor"),
+        ("GT_CROCO0", "Croco0", "CrocoColor"), ("GT_CROCO1", "Croco1", "CrocoColor"),
+        ("GT_MONEY", "MoneyBag", "MoneyBagColor"),
+        ("GT_SILVER0", "Bar0", "SilverBarColor"), ("GT_SILVER1", "Bar1", "SilverBarColor"),
+        ("GT_GOLD0", "Bar0", "GoldBarColor"), ("GT_GOLD1", "Bar1", "GoldBarColor"),
+        ("GT_RING", "Ring", "RingColor"),
+        ("GT_SCORP0", "Scorpion0", "ScorpionColor"), ("GT_SCORP1", "Scorpion1", "ScorpionColor"),
+        ("GT_WALL", "Wall", "WallColor"),
+    ]
+    for name, pat, colname in obj_frames:
+        defines[name] = sprite_tiles(tiles, g(pat, 16), objCols[colname], PAL2, 2)
+
+    # ---- branches (9 rows, BROWN-2), drawn as sprite behind the canopy
+    branch = g("BranchTab", 9)
+    wood = asm.eval("BROWN") - 2
+    defines["GT_BRANCH"] = sprite_tiles(tiles, branch[::-1], bytes([wood]) * 9, PAL1, 2)
+    # BranchTab is listed top-down (kernel indexes it forward); sprite_tiles
+    # expects bottom-up, hence the [::-1].
+
+    # ---- solid background tiles
+    for name, idx in [("GT_SOL_GREEN", BG["green"]), ("GT_SOL_LEAVES", BG["leaves"]),
+                      ("GT_SOL_WOOD", BG["wood"]), ("GT_SOL_DIRT", BG["dirt"]),
+                      ("GT_SOL_BLACK", BG["black"]), ("GT_SOL_BLUE", BG["blue"]),
+                      ("GT_SOL_BROWN", BG["brown"])]:
+        defines[name] = solid_tile(tiles, idx)
+
+    # ---- canopy scallop tiles: 16 masks x (leaves over green), 2 lines/PF row
+    first = tiles.count
+    for mask in range(16):
+        px = []
+        for r in range(4):
+            c = BG["leaves"] if (mask >> r) & 1 else BG["green"]
+            px += [[c] * 8, [c] * 8]
+        tiles.add_tile(px)
+    defines["GT_SCALLOP"] = first   # + column mask 0..15
+
+    # ---- vertical split tiles for the ground/pit/ceiling bands
+    # order: pairs x direction x k(1..7)
+    split_pairs = [("DIRT_BLACK", BG["dirt"], BG["black"]),
+                   ("DIRT_BLUE", BG["dirt"], BG["blue"]),
+                   ("BROWN_BLACK", BG["brown"], BG["black"])]
+    for pname, a, b in split_pairs:
+        firsts = []
+        for k in range(1, 8):
+            firsts.append(split_tile(tiles, a, b, k))      # a on top
+        defines[f"GT_SPLIT_{pname}_TOP"] = firsts[0]       # k-1 indexes
+        firsts = []
+        for k in range(1, 8):
+            firsts.append(split_tile(tiles, b, a, k))      # a on bottom
+        defines[f"GT_SPLIT_{pname}_BOT"] = firsts[0]
+
+    # ---- ladder tile (brown rungs on black, 2-on/2-off)
+    defines["GT_LADDER"] = tiles.add_tile(
+        [[BG["brown"]] * 8 if y in (0, 1, 4, 5) else [BG["black"]] * 8 for y in range(8)])
+
+    # ---- HUD digits (16x16, text on green) + colon + space + lives bars
+    digit_names = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven",
+                   "Eight", "Nine", "DoublePoint", "Space"]
+    for n in digit_names:
+        defines[f"GT_{n.upper()}"] = glyph_tiles(tiles, g(n, 8), BG["text"], BG["green"])
+    for lives, pat in [("GT_LIVES2", 0xA0), ("GT_LIVES1", 0x80), ("GT_LIVES0", 0x00)]:
+        defines[lives] = glyph_tiles(tiles, bytes([pat] * 8), BG["text"], BG["green"])
+
+    # ---- copyright bytes: 8 zero-pad (window can read before CopyRight0) + 96
+    cr = bytes(8) + g("CopyRight0", 96)
+
+    # ---- logic tables
+    jumpTab   = g("JumpTab", 32)
+    holeB     = g("HoleBoundsTab", 40)
+    soundTab  = g("SoundTab", 90)
+    treasMask = g("TreasureMask", 8)
+    groundTyp = g("GroundTypeTab", 8)
+    crocoTab  = g("CrocoTab", 8)
+    lianaTab  = g("LianaTab", 8)
+    ladderTab = g("LadderTab", 20)     # 12 + LianaTab overlap (kernel reads past)
+    qsTab     = g("QuickSandTab", 6)   # 5 + overlap byte
+    qsSize    = g("QuickSandSize", 5)
+    nusizTab  = g("NuSize1Tab", 12)
+    animTab   = g("AnimateTab", 13)
+    pf2Pat    = g("PF2PatTab", 40)
+    pf1Log    = g("PF1LogTab", 4)
+    pf2Log    = g("PF2LogTab", 4)
+    leaves    = g("PFLeavesTab", 16)
+
+    # leaf column masks per treePat: bit r = PF row r set for that column
+    leafMask = []
+    for tp in range(4):
+        cols = [0] * 40
+        for r in range(4):
+            bits = pf_columns(leaves[tp * 4 + r])
+            for c in range(40):
+                if bits[c]:
+                    cols[c] |= 1 << r
+        leafMask.append(cols)
+
+    # trunk columns per treePat (PF1/PF2 single bits, plus mirrors) as tile cols
+    trunkCols = []
+    for tp in range(4):
+        cols = []
+        for c, bit in enumerate([(pf1Log[tp] >> (7 - i)) & 1 for i in range(8)]):
+            if bit: cols.append(4 + c)
+        for c, bit in enumerate([(pf2Log[tp] >> i) & 1 for i in range(8)]):
+            if bit: cols.append(12 + c)
+        cols += [39 - c for c in cols]
+        trunkCols.append(sorted(cols))
+
+    # TIA sound freq -> PSG ch2 tone value for periodic-noise playback:
+    # TIA (AUDC=1): 31399.5/(f+1)/15 Hz; SN periodic noise: 3579545/(32*N)/15 Hz
+    tia2psg = [min(1023, round(3579545 * (f + 1) / (32 * 31399.5))) for f in range(32)]
+
+    # ------------------------------------------------------------- emit
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    def c_bytes(name, data, type_="u8"):
+        vals = ", ".join(str(b if type_ == "u8" else (b - 256 if b > 127 else b))
+                         for b in data)
+        return f"const {'s8' if type_ == 's8' else 'u8'} {name}[{len(data)}] = {{ {vals} }};\n"
+
+    with open(OUT_DIR / "assets.h", "w", newline="\n") as h:
+        h.write("/* GENERATED by tools/gen_assets.py -- do not edit, not committed */\n")
+        h.write("#ifndef GEN_ASSETS_H\n#define GEN_ASSETS_H\n#include <genesis.h>\n\n")
+        for k, v in defines.items():
+            h.write(f"#define {k} {v}\n")
+        h.write(f"\n#define GFX_TILE_COUNT {tiles.count}\n")
+        h.write("""
+extern const u32 gfx_tiles[];
+extern const u16 pal_full[64];
+extern const s8  jumpTab[32];
+extern const u8  holeBoundsTab[40];
+extern const u8  soundTab[90];
+extern const u8  treasureMask[8];
+extern const u8  groundTypeTab[8];
+extern const u8  crocoTab[8];
+extern const u8  lianaTab[8];
+extern const u8  ladderTab[20];
+extern const u8  quickSandTab[6];
+extern const u8  quickSandSize[5];
+extern const u8  nusizTab[12];
+extern const u8  animateTab[13];
+extern const u8  pf2PatTab[40];
+extern const u8  leafMask[4][40];
+extern const u8  trunkCols[4][8];
+extern const u8  trunkColCnt[4];
+extern const u8  crBytes[104];
+extern const u16 tia2psg[32];
+extern const u16 harryFrameTile[9];
+#endif
+""")
+
+    with open(OUT_DIR / "assets.c", "w", newline="\n") as c:
+        c.write("/* GENERATED by tools/gen_assets.py -- do not edit, not committed */\n")
+        c.write('#include "assets.h"\n\n')
+        c.write(f"const u32 gfx_tiles[{len(tiles.words)}] = {{\n")
+        for i in range(0, len(tiles.words), 8):
+            c.write("  " + ", ".join(f"0x{w:08x}" for w in tiles.words[i:i+8]) + ",\n")
+        c.write("};\n\n")
+        pal = [0] * 64
+        for base, p in [(0, PAL0), (16, PAL1), (32, PAL2), (48, PAL3)]:
+            for i, tia in enumerate(p):
+                pal[base + i] = vdp_color(tia)
+        c.write("const u16 pal_full[64] = { " + ", ".join(f"0x{v:04x}" for v in pal) + " };\n\n")
+        c.write(c_bytes("jumpTab", jumpTab, "s8").replace("const s8", "const s8 "))
+        c.write(c_bytes("holeBoundsTab", holeB))
+        c.write(c_bytes("soundTab", soundTab))
+        c.write(c_bytes("treasureMask", treasMask))
+        c.write(c_bytes("groundTypeTab", groundTyp))
+        c.write(c_bytes("crocoTab", crocoTab))
+        c.write(c_bytes("lianaTab", lianaTab))
+        c.write(c_bytes("ladderTab", ladderTab))
+        c.write(c_bytes("quickSandTab", qsTab))
+        c.write(c_bytes("quickSandSize", qsSize))
+        c.write(c_bytes("nusizTab", nusizTab))
+        c.write(c_bytes("animateTab", animTab))
+        c.write(c_bytes("pf2PatTab", pf2Pat))
+        c.write("const u8 leafMask[4][40] = {\n")
+        for tp in range(4):
+            c.write("  { " + ", ".join(str(v) for v in leafMask[tp]) + " },\n")
+        c.write("};\n")
+        c.write("const u8 trunkCols[4][8] = {\n")
+        for tp in range(4):
+            padded = (trunkCols[tp] + [0] * 8)[:8]
+            c.write("  { " + ", ".join(str(v) for v in padded) + " },\n")
+        c.write("};\n")
+        c.write("const u8 trunkColCnt[4] = { " +
+                ", ".join(str(len(t)) for t in trunkCols) + " };\n")
+        c.write(c_bytes("crBytes", cr))
+        c.write("const u16 tia2psg[32] = { " + ", ".join(str(v) for v in tia2psg) + " };\n")
+        c.write("const u16 harryFrameTile[9] = { " +
+                ", ".join(str(defines[f"GT_HARRY{i}"]) for i in range(9)) + " };\n")
+
+    print(f"gen_assets: {tiles.count} tiles, {len(asm.stream)} data bytes parsed -> src/gen/")
+
+if __name__ == "__main__":
+    main()

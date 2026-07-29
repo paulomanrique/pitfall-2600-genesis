@@ -1,0 +1,519 @@
+/* Core game logic: one call of game_frame() == one 2600 frame, in the
+ * original per-frame order (prep -> kernel/render -> overscan -> vblank).
+ * Collision flags are latched during render and consumed the next section,
+ * exactly like the TIA collision registers.
+ */
+#include "game.h"
+
+/* ---- state ---- */
+u8 livesPat, randomv, random2, joystick, fireButton;
+u8 objectType, sceneType, treePat, ladderFlag, noGameScroll;
+u8 frameCnt, nusize1;
+u8 scoreHi, scoreMed, scoreLo, timerHi, timerMed, timerLo;
+u8 hmblAdd, lianaDirRight, lianaPosHi, lianaPosLo, lianaBottom;
+u8 soundIdx, soundDelay;
+u8 xPosHarry, xPosObject, xPosScorpion;
+u8 patIdHarry, reflectHarry, reflectScorpion;
+u8 jumpIndex, oldJoystick, yPosHarry, atLiana, treasureCnt, climbPos;
+u8 treasureBits[4];
+u8 patOfsHarry, xPosQuickSand, jumpMode;
+
+u8 dispObj, dispAlt, logShift, lianaOn;
+u8 pf2Rows[7], pf2QuickSand, pitBlack, roomDirty;
+u8 cxHarryObj, hitLianaFlag, wallInScene, firePressed, tickNoise;
+
+/* ---- BCD helpers (6507 decimal mode arithmetic) ---- */
+static u8 bcd_dec8(u8 x)               /* x - 1, x > 0 */
+{
+    return (x & 0x0F) ? (u8)(x - 1) : (u8)(x - 7);
+}
+
+static void score_sub1(void)           /* DecScoreLo: score -= 1, clamp 0 */
+{
+    tickNoise = 1;                     /* AUDC1 = 7 for one frame */
+    if (scoreLo)      scoreLo = bcd_dec8(scoreLo);
+    else if (scoreMed) { scoreLo = 0x99; scoreMed = bcd_dec8(scoreMed); }
+    else if (scoreHi)  { scoreLo = 0x99; scoreMed = 0x99; scoreHi = bcd_dec8(scoreHi); }
+    else               { scoreLo = scoreMed = scoreHi = 0; }
+}
+
+static void score_sub100(void)         /* DecScoreHi(0): score -= 100, clamp 0 */
+{
+    if (scoreMed)     scoreMed = bcd_dec8(scoreMed);
+    else if (scoreHi) { scoreMed = 0x99; scoreHi = bcd_dec8(scoreHi); }
+    else              { scoreLo = scoreMed = scoreHi = 0; }
+}
+
+static void score_add_treasure(void)   /* 2000 + (objectType&3)*1000 */
+{
+    u16 s = (u16)scoreMed + (u16)((((objectType & 3) << 4) + 0x20));
+    if ((s & 0x0F) > 9)  s += 6;
+    if ((s & 0xF0) > 0x90) s += 0x60;
+    scoreMed = (u8)s;
+    if (s > 0xFF) {
+        u8 h = (u8)(scoreHi + 1);
+        if ((h & 0x0F) > 9) h += 6;
+        scoreHi = h;
+    }
+}
+
+/* ---- KilledHarry ---- */
+static u8 harryKilled;                 /* aborts the rest of ProcessHarry */
+static void killed_harry(void)
+{
+    soundIdx = SOUND_DEAD;
+    noGameScroll = 0x84;               /* start copyright scroll animation */
+    harryKilled = 1;
+}
+
+/* ---- treasure bookkeeping (CheckTreasures) ---- */
+static u8 treasure_collected(void)     /* 1 = already taken in this room */
+{
+    return (treasureBits[randomv >> 6] & treasureMask[objectType & 7]) != 0;
+}
+
+static void collect_treasure(void)
+{
+    u8 x = randomv >> 6;
+    u8 mask = treasureMask[objectType & 7];
+    if (treasureBits[x] & mask)
+        return;
+    treasureBits[x] |= mask;
+    treasureCnt--;
+    if (treasureCnt & 0x80)            /* all 32 found: freeze the game */
+        noGameScroll--;
+    score_add_treasure();
+    soundIdx = SOUND_TREASURE;
+}
+
+/* =================== prep (MainLoop before the kernel) =================== */
+static void prep_frame(void)
+{
+    pitBlack = (ladderTab[sceneType] & 0x80) != 0;
+
+    u8 gt = groundTypeTab[sceneType];
+    if (gt & 0x80) {                   /* animated quicksand/tar/swamp */
+        u8 anim = 1;
+        if (yPosHarry < 55 && yPosHarry >= JUNGLE_GROUND + 1)
+            anim = 0;                  /* frozen while Harry falls in */
+        if (noGameScroll)
+            anim = 0;
+        if (!anim)
+            return;                    /* keep previous pattern and bounds */
+        u8 xi  = (frameCnt >> 6) & 3;
+        u8 val = (u8)(((frameCnt >> 2) & quickSandTab[xi + 2]) ^ quickSandTab[xi]);
+        /* beyond-table reads in the original land in a color table (~210):
+         * bounds can never match, i.e. the closing pit is safe */
+        xPosQuickSand = (val < 5) ? quickSandSize[val] : 210;
+        gt = (u8)(val + 16);
+    } else {
+        xPosQuickSand = 0;
+    }
+    for (u8 i = 0; i < 7; i++)
+        pf2Rows[i] = pf2PatTab[gt + i];
+    pf2QuickSand = pf2Rows[0] | (ladderFlag ? 0x00 : 0xFF);
+}
+
+/* =================== overscan (post-kernel checks) =================== */
+static void post_kernel(void)
+{
+    /* copyright scroll counter (0x84 after death; 0xff = frozen forever) */
+    if (noGameScroll) {
+        noGameScroll--;
+        if (noGameScroll == 0)
+            noGameScroll = 0xFF;
+    }
+
+    /* Harry loses a life when the dead tune finishes */
+    if (soundIdx == SOUND_FALLING - 1) {
+        if (livesPat) {
+            livesPat <<= 2;
+            reflectHarry = 0;
+            noGameScroll = 0;
+            oldJoystick = 0xD0 | J_NONE;
+            xPosHarry = 20;
+            u8 ny = 0xDF;              /* surface respawn: falls in from above */
+            if (yPosHarry >= 71) {     /* underground: short drop */
+                ny = 64;
+                xPosScorpion = SCREENW / 2 - 4;
+            }
+            jumpIndex = JUMP_LEN;
+            yPosHarry = ny;
+        }
+    }
+
+    sound_frame();
+
+    /* falling into holes/pits (bounds vs xPosHarry) */
+    if (climbPos == 0 && yPosHarry == JUNGLE_GROUND) {
+        u8 sc = sceneType;
+        if (sc == CROCO_SCENE) {
+            if (frameCnt & 0x80)       /* bit7 set: jaws closed */
+                sc = CROCO_SCENE - 1;  /* row 3: closed-jaws bounds */
+        } else if (sc >= HOLE3_SCENE + 2) {
+            sc = HOLE3_SCENE + 1;      /* row 2: full pit */
+        }
+        const u8 *b = &holeBoundsTab[sc << 3];
+        for (u8 i = 0; i < 4; i++, b += 2) {
+            if (b[0] == 0)
+                break;
+            if ((u8)(b[0] + xPosQuickSand) >= xPosHarry)
+                continue;
+            if ((u8)(b[1] - xPosQuickSand) >= xPosHarry) {
+                yPosHarry++;           /* start falling */
+                jumpIndex = JUMP_LEN;
+                oldJoystick = JUMP_LEN - 1;   /* $1f: no direction */
+                break;
+            }
+        }
+    }
+
+    /* grabbing the liana mid-jump */
+    if (jumpMode == 0 && hitLianaFlag && jumpIndex != 0 && atLiana == 0) {
+        jumpIndex = 0;
+        atLiana = 1;
+        soundIdx = SOUND_TARZAN;
+    }
+}
+
+/* =================== ProcessHarry =================== */
+static void process_harry(void)
+{
+    frameCnt++;
+
+    /* random2: object flicker LFSR */
+    random2 = (u8)((random2 << 1) | ((u8)((random2 << 1) ^ random2) >> 7));
+
+    /* continue an active jump / fall */
+    if (climbPos == 0 && jumpIndex != 0) {
+        yPosHarry = (u8)(yPosHarry - jumpTab[jumpIndex - 1]);
+        jumpIndex++;
+        if (jumpIndex > JUMP_LEN)
+            jumpIndex = JUMP_LEN;
+        u8 y = yPosHarry;
+        if (y == JUNGLE_GROUND) {
+            jumpIndex = 0;
+            jumpMode = 0;
+        } else {
+            if (ladderFlag && y == JUNGLE_GROUND + 2) {
+                soundIdx = SOUND_FALLING;   /* fell into a hole: -100 pts */
+                score_sub100();
+            }
+            if (y == UNDER_GROUND) {
+                jumpIndex = 0;
+                jumpMode = 0;
+            } else if (y == 54 && !ladderFlag) {
+                killed_harry();             /* pit / swamp / croco water */
+                return;
+            }
+        }
+    }
+
+    /* timer countdown (20:00, one tick per 60 frames) */
+    timerLo--;
+    if (timerLo & 0x80) {
+        timerLo = FRAMERATE - 1;
+        if (timerMed == 0) {
+            timerMed = 0x59;
+            timerHi = bcd_dec8(timerHi);
+        } else {
+            timerMed = bcd_dec8(timerMed);
+        }
+        if (timerHi == 0 && timerMed == 0)
+            noGameScroll--;                 /* time out: freeze forever */
+    }
+
+    /* collisions latched by the previous frame's render */
+    if (!cxHarryObj) {
+        patOfsHarry = 0;
+    } else if (yPosHarry >= 64) {           /* underground */
+        if (!wallInScene) {
+            killed_harry();                 /* scorpion */
+            return;
+        }
+        tickNoise = 1;                      /* wall thump */
+        u8 x = xPosHarry;
+        u8 fromLeft;
+        if (x >= 140)      fromLeft = 0;
+        else if (x < 13)   fromLeft = 1;
+        else               fromLeft = (x >= 80);
+        if (fromLeft) { xPosHarry--; oldJoystick = J_LEFT; }
+        else          { xPosHarry++; oldJoystick = J_RIGHT; }
+    } else if (!atLiana) {
+        if (sceneType == CROCO_SCENE) {
+            /* standing on croco heads: handled by the bounds check */
+        } else if (sceneType == TREASURE_SCENE) {
+            collect_treasure();
+        } else if (objectType >= ID_FIRE) {
+            killed_harry();                 /* fire or cobra */
+            return;
+        } else {                            /* logs */
+            if (climbPos) {
+                climbPos++;                 /* pushed down the ladder */
+                score_sub1();
+            } else if (yPosHarry <= JUNGLE_GROUND) {
+                patOfsHarry = 5;            /* kneeing */
+                if (!(objectType & 4))
+                    joystick = J_NONE;      /* rolling logs stop Harry */
+                score_sub1();
+            }
+        }
+    }
+
+    /* liana swing: triangle-wave phase accumulator (8-bit overflow IS the
+     * physics; see the disassembly's .swingLiana) */
+    {
+        u8 a = (u8)((lianaPosHi << 1) | (lianaPosLo >> 7));
+        if (a & 0x80)
+            a ^= 0xFF;
+        hmblAdd = a;
+        lianaDirRight = (lianaPosHi & 0x80) != 0;
+        u16 sum = (u16)lianaPosLo + (u8)(143 - hmblAdd);
+        lianaPosLo = (u8)sum;
+        if (sum > 0xFF)
+            lianaPosHi += 4;
+        u8 ab = hmblAdd >> 3;
+        lianaBottom = (ab >= 5) ? (u8)(ab + 5) : 10;
+    }
+
+    /* new jump */
+    {
+        u8 saveDir = 0;
+        if (jumpIndex != 0) {
+            if (jumpIndex < 3)
+                saveDir = 1;                /* keep jump direction updatable */
+        } else if ((climbPos | patOfsHarry | atLiana) == 0) {
+            u8 fb = firePressed ? 0x00 : 0x80;
+            u8 prev = fireButton;
+            fireButton = fb;
+            if (fb != prev && !(fb & 0x80)) {
+                jumpIndex = 1;
+                soundIdx = SOUND_JUMP;
+                yPosHarry--;
+                saveDir = 1;
+            }
+        }
+        if (saveDir)
+            oldJoystick = joystick;
+    }
+
+    /* jumping off the liana (down) */
+    if (atLiana && !(joystick & JOY_B_DOWN)) {
+        atLiana = 0;
+        jumpIndex = JUMP_LEN / 2;
+        jumpMode  = JUMP_LEN / 2;
+        oldJoystick = lianaDirRight ? J_RIGHT : J_LEFT;
+    }
+
+    /* start climbing the ladder */
+    if (climbPos == 0 && ladderFlag && (u8)(xPosHarry - 68) < 15) {
+        if (yPosHarry >= 84) {
+            if (!(joystick & JOY_B_UP)) {
+                climbPos = LADDER_BOTTOM - 1;
+                xPosHarry = SCREENW / 2 - 4;
+            }
+        } else if (yPosHarry == JUNGLE_GROUND && !(joystick & JOY_B_DOWN)) {
+            climbPos = LADDER_TOP + 1;
+            xPosHarry = SCREENW / 2 - 4;
+        }
+    }
+
+    /* Harry swinging: position follows the pendulum */
+    if (atLiana) {
+        u8 q = hmblAdd >> 2;
+        xPosHarry = lianaDirRight ? (u8)(75 + q) : (u8)(75 - q);
+        yPosHarry = (u8)(0x29 - lianaBottom);
+    }
+
+    /* climbing the ladder */
+    if (climbPos) {
+        jumpIndex = 0;
+        if ((frameCnt & 7) == 0) {
+            if (!(joystick & JOY_B_UP))   climbPos--;
+            if (!(joystick & JOY_B_DOWN)) climbPos++;
+            u8 cp = climbPos;
+            if (cp < LADDER_TOP) {
+                oldJoystick = J_NONE;
+                cp = LADDER_TOP;
+            }
+            if (cp >= LADDER_BOTTOM) {    /* stepped off at the bottom */
+                cp = 0;
+                patIdHarry = ID_STANDING;
+                yPosHarry = SCREENW / 2 + 6;   /* = 86 */
+            }
+            climbPos = cp;
+        }
+        if (climbPos)
+            yPosHarry = (u8)(climbPos * 4 + 2);
+    }
+
+    /* run animation + horizontal movement (2 of every 4 frames) */
+    if (!atLiana && climbPos <= LADDER_TOP) {
+        u8 f = frameCnt & 3;
+        if (!(f & 1)) {
+            u8 j = jumpIndex ? oldJoystick : joystick;
+            if (!(j & JOY_B_LEFT)) {
+                xPosHarry--;
+                reflectHarry = 1;
+                if (f == 0) patIdHarry--;
+            } else if (!(j & JOY_B_RIGHT)) {
+                xPosHarry++;
+                reflectHarry = 0;
+                if (f == 0) patIdHarry--;
+            }
+        }
+    }
+
+    /* scene border: surface moves 1 room, underground moves 3 */
+    {
+        u8 steps = (yPosHarry >= 64) ? 3 : 1;
+        if (xPosHarry < XMIN_HARRY) {
+            room_advance_left(steps);
+            room_decode();
+            xPosHarry = XMAX_HARRY;
+        } else if (xPosHarry > XMAX_HARRY) {
+            room_advance_right(steps);
+            room_decode();
+            xPosHarry = XMIN_HARRY;
+        }
+    }
+    if (patIdHarry & 0x80)
+        patIdHarry = ID_RUNNING4;          /* wrap the run cycle */
+
+    /* scorpion walks toward Harry (every 8th frame) */
+    if (!ladderFlag) {
+        if (xPosHarry != xPosScorpion) {
+            reflectScorpion = (xPosHarry < xPosScorpion);
+            if ((frameCnt & 7) == 0)
+                xPosScorpion += (xPosHarry > xPosScorpion) ? 1 : (u8)-1;
+        }
+    }
+
+    /* stepping off the ladder top */
+    if (climbPos == LADDER_TOP &&
+        (joystick & (JOY_B_LEFT | JOY_B_RIGHT)) != (JOY_B_LEFT | JOY_B_RIGHT)) {
+        oldJoystick = joystick;
+        jumpIndex = 1;
+        climbPos = 0;
+        yPosHarry = 31;                    /* marks "jumping off the top" */
+    }
+
+    /* select Harry's pattern */
+    {
+        u8 x = patIdHarry;
+        if ((joystick & (JOY_B_LEFT | JOY_B_RIGHT)) == (JOY_B_LEFT | JOY_B_RIGHT))
+            x = ID_STANDING;
+        u8 y = yPosHarry;
+        if (y == 31) {
+            x = 3;
+        } else if (y != UNDER_GROUND && y != JUNGLE_GROUND) {
+            if (y < JUNGLE_GROUND)
+                x = ID_KNEEING;            /* airborne pose */
+            else if (y < 60 && climbPos == 0)
+                x = ID_STANDING;
+        }
+        if (atLiana)  x = ID_SWINGING;
+        if (climbPos) x = (u8)(ID_CLIMBING + (climbPos & 1));
+        if (patOfsHarry) x = ID_KNEEING;
+        patIdHarry = x;
+    }
+}
+
+/* =================== ProcessObjects =================== */
+static void process_objects(void)
+{
+    u8 x = objectType;
+    lianaOn = (lianaTab[sceneType] & 2) != 0;
+    if (sceneType == TREASURE_SCENE)
+        x = treasure_collected() ? ID_NOTHING : (u8)((objectType & 3) | 8);
+
+    dispObj = x;
+    dispAlt = (x <= 12 && (animateTab[x] & random2)) ? 1 : 0;
+    nusize1 = (x < 12) ? nusizTab[x] : 0;
+    logShift = 0;
+
+    if (crocoTab[sceneType]) {
+        dispAlt = (frameCnt & 0x80) ? 1 : 0;   /* bit7 set: jaws closed */
+        lianaOn = (objectType & 2) != 0;       /* some croco rooms have a vine */
+        nusize1 = 3;                           /* three heads */
+    } else if (noGameScroll == 0 && sceneType != TREASURE_SCENE) {
+        /* rolling logs: animation cycle + bounce driven by x position */
+        u8 t = (u8)(xPosObject << 3) & 0x30;
+        dispAlt = (t & 0x10) ? 1 : 0;
+        logShift = (t == 0x30) ? 1 : 0;
+        if (!(frameCnt & 1) && objectType < ID_STATIONARY) {
+            if (xPosObject == 0)
+                xPosObject = SCREENW;
+            xPosObject--;
+        }
+    }
+}
+
+/* =================== vblank (input + logic) =================== */
+static void vblank_logic(void)
+{
+    u16 pad = JOY_readJoypad(JOY_1);
+    joystick = J_NONE;
+    if (pad & BUTTON_UP)    joystick &= (u8)~JOY_B_UP;
+    if (pad & BUTTON_DOWN)  joystick &= (u8)~JOY_B_DOWN;
+    if (pad & BUTTON_LEFT)  joystick &= (u8)~JOY_B_LEFT;
+    if (pad & BUTTON_RIGHT) joystick &= (u8)~JOY_B_RIGHT;
+    firePressed = (pad & (BUTTON_A | BUTTON_B | BUTTON_C)) != 0;
+
+    if (pad & BUTTON_START) {              /* console RESET */
+        game_init();
+        return;
+    }
+
+    /* first input starts the game (only while the timer still reads 20:00) */
+    if (joystick != J_NONE && timerHi == STARTTIME)
+        noGameScroll = 0;
+
+    harryKilled = 0;
+    if (noGameScroll == 0)
+        process_harry();
+    process_objects();
+}
+
+/* =================== init & frame =================== */
+void game_init(void)
+{
+    /* power-on RAM clear */
+    livesPat = random2 = joystick = fireButton = 0;
+    objectType = sceneType = treePat = ladderFlag = noGameScroll = 0;
+    frameCnt = nusize1 = 0;
+    scoreHi = scoreMed = scoreLo = timerHi = timerMed = timerLo = 0;
+    hmblAdd = lianaDirRight = lianaPosHi = lianaPosLo = lianaBottom = 0;
+    soundIdx = soundDelay = 0;
+    xPosObject = xPosScorpion = 0;
+    reflectHarry = reflectScorpion = 0;
+    jumpIndex = oldJoystick = atLiana = climbPos = 0;
+    treasureBits[0] = treasureBits[1] = treasureBits[2] = treasureBits[3] = 0;
+    patOfsHarry = xPosQuickSand = jumpMode = 0;
+    cxHarryObj = hitLianaFlag = tickNoise = 0;
+
+    /* InitGame */
+    random2 = 1;
+    noGameScroll = 0xFF;                   /* frozen until first input */
+    xPosHarry = 16;
+    yPosHarry = JUNGLE_GROUND;
+    scoreMed = 0x20;                       /* score 2000 */
+    timerHi = STARTTIME;                   /* 20:00 */
+    timerLo = FRAMERATE - 1;
+    treasureCnt = 31;
+    livesPat = 0xA0;                       /* 3 lives */
+    patIdHarry = ID_STANDING;
+    randomv = RAND_SEED;
+    room_decode();
+    prep_frame();
+    process_objects();
+}
+
+void game_frame(void)
+{
+    prep_frame();
+    hud_frame();
+    render_frame();      /* draws + latches collision flags */
+    post_kernel();       /* scroll counter, death, sound, falls, liana grab */
+    vblank_logic();      /* input, ProcessHarry, ProcessObjects */
+}

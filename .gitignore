@@ -1,0 +1,9 @@
+out/
+src/gen/
+src/boot/
+third_party/
+rom/
+tests/out/
+*.bin
+*.lst
+__pycache__/

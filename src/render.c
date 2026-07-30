@@ -200,10 +200,11 @@ void render_init(void)
     /* plane B: green backdrop behind the jungle bands (rows 0-13), so the
      * canopy scallop can keep transparent gaps over the branch sprites */
     VDP_fillTileMapRect(BG_B, A_BG(GT_SOL_GREEN), 0, 2, 64, 14);
-    /* score/timer rows: green backdrop for the HUD glyph cells */
+    /* score/timer rows: the canopy's dark green runs to the top of the
+     * screen (leftover PF=$ff in the leaves color) */
     for (u8 r = 0; r < 4; r++)
         for (u8 c = 0; c < 40; c++)
-            mapBuf[r][c] = A_BG(GT_SOL_GREEN);
+            mapBuf[r][c] = A_BG(GT_SOL_LEAVES);
     dirtyRows |= 0x0F;
 }
 

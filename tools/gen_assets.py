@@ -412,12 +412,15 @@ def main():
     defines["GT_LADDER_RF"] = ladder_tile(True, True)
 
     # ---- HUD digits (16x16, text on green) + colon + space + lives bars
+    # HUD glyphs sit on the DARK canopy green: the kernel leaves PF=$ff in
+    # the leaves color through vblank and the score area, so the canopy
+    # visually extends to the top of the screen
     digit_names = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven",
                    "Eight", "Nine", "DoublePoint", "Space"]
     for n in digit_names:
-        defines[f"GT_{n.upper()}"] = glyph_tiles(tiles, g(n, 8), BG["text"], BG["green"])
+        defines[f"GT_{n.upper()}"] = glyph_tiles(tiles, g(n, 8), BG["text"], BG["leaves"])
     for lives, pat in [("GT_LIVES2", 0xA0), ("GT_LIVES1", 0x80), ("GT_LIVES0", 0x00)]:
-        defines[lives] = glyph_tiles(tiles, bytes([pat] * 8), BG["text"], BG["green"])
+        defines[lives] = glyph_tiles(tiles, bytes([pat] * 8), BG["text"], BG["leaves"])
 
     # ---- copyright bytes: 8 zero-pad (window can read before CopyRight0) + 96
     cr = bytes(8) + g("CopyRight0", 96)

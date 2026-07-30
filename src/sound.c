@@ -8,8 +8,9 @@
  */
 #include "game.h"
 
-#define VOL_MELODY 6      /* attenuation; TIA plays these at volume 4/15 */
-#define VOL_TICK   8
+#define VOL_MELODY 5      /* attenuation, 2 dB/step; tuned by ear vs the
+                           * original (TIA volume 4/15) */
+#define VOL_TICK   6
 
 enum { SND_OFF, SND_TONE, SND_NOISE };
 

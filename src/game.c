@@ -632,6 +632,9 @@ void game_init(void)
     livesPat = 0xA0;                       /* 3 lives */
     patIdHarry = ID_STANDING;
     randomv = RAND_SEED;
+#ifdef TESTROOM_SEED
+    randomv = TESTROOM_SEED;   /* debug builds: boot straight into a room */
+#endif
     room_decode();
     prep_frame();
     process_objects();

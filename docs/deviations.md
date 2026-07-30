@@ -62,6 +62,4 @@ compared against the reference ROM assembled from the disassembly
 - Palette: hand-tuned against Stella captures, quantized to MD 3-bit
   channels; jungle/dirt hues are close but not colorimetric.
 
-## Remaster TODO
 
-- Boot room shows ~8 green pixels at the top of the hole (rows 15/16, cols 19-20 region); map-data reconstruction of those cells is clean, so it is a runtime effect still to be diagnosed.

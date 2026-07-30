@@ -75,12 +75,12 @@ static s16 anchor_top(s16 feetLine, u8 h)
 
 static u16 splitTop(u8 k)   /* dirt over pit, k dirt lines (1..7) */
 {
-    u8 base = pitBlack ? GT_SPLIT_DIRT_BLACK_TOP : GT_SPLIT_DIRT_BLUE_TOP;
+    u16 base = pitBlack ? GT_SPLIT_DIRT_BLACK_TOP : GT_SPLIT_DIRT_BLUE_TOP;
     return A_BG(base + k - 1);
 }
 static u16 splitBot(u8 k)   /* pit over dirt, k pit lines (1..7) */
 {
-    u8 base = pitBlack ? GT_SPLIT_DIRT_BLACK_BOT : GT_SPLIT_DIRT_BLUE_BOT;
+    u16 base = pitBlack ? GT_SPLIT_DIRT_BLACK_BOT : GT_SPLIT_DIRT_BLUE_BOT;
     return A_BG(base + k - 1);
 }
 static u16 solidPit(void)
@@ -198,7 +198,11 @@ void render_init(void)
 {
     VDP_setScreenWidth320();
     PAL_setColors(0, pal_full, 64, DMA);
-    VDP_loadTileData(gfx_tiles, VT_BASE, GFX_TILE_COUNT, DMA);
+    /* load in chunks: a single huge immediate DMA gets truncated */
+    for (u16 i = 0; i < GFX_TILE_COUNT; i += 128) {
+        u16 n = (u16)((GFX_TILE_COUNT - i < 128) ? GFX_TILE_COUNT - i : 128);
+        VDP_loadTileData(gfx_tiles + (u32)i * 8, VT_BASE + i, n, DMA);
+    }
     VDP_setBackgroundColor(0);
     /* plane B: green backdrop behind the transparent jungle cells */
     VDP_fillTileMapRect(BG_B, A_BG(GT_SOL_GREEN), 0, 0, 64, 15);

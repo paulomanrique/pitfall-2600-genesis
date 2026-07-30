@@ -12,9 +12,20 @@ if ($target -eq "") {
         & "$repo\tools\fetch_asm.ps1"
         if ($LASTEXITCODE -ne 0) { exit 1 }
     }
-    if (-not (Test-Path "$repo\src\gen\assets.c")) {
+    $gen = "$repo\src\gen\assets.c"
+    $needGen = -not (Test-Path $gen)
+    if (-not $needGen) {
+        $genTime = (Get-Item $gen).LastWriteTime
+        $deps = @("$repo\tools\gen_assets.py") + `
+                (Get-ChildItem "$repo\remaster\harry\pose*.png" -ErrorAction SilentlyContinue).FullName
+        foreach ($d in $deps) {
+            if ($d -and (Get-Item $d).LastWriteTime -gt $genTime) { $needGen = $true }
+        }
+    }
+    if ($needGen) {
         python "$repo\tools\gen_assets.py"
         if ($LASTEXITCODE -ne 0) { exit 1 }
+        $forceClean = $true   # rebuild everything coherently against new assets
     }
 }
 
@@ -24,6 +35,9 @@ $jdk = Get-ChildItem "$env:ProgramFiles\Eclipse Adoptium\jdk-21*\bin\java.exe" -
 if ($jdk) { $env:JAVA_HOME = $jdk.Directory.Parent.FullName }
 $env:Path = "C:\SGDK\bin;$env:JAVA_HOME\bin;" + $env:Path
 
+if ($forceClean) {
+    & "C:\SGDK\bin\make.exe" -f "C:\SGDK\makefile.gen" clean | Out-Null
+}
 & "C:\SGDK\bin\make.exe" -f "C:\SGDK\makefile.gen" $target
 if ($LASTEXITCODE -ne 0 -and $target -eq "") {
     # make sometimes dies with "empty string invalid as file name" on stale

@@ -193,6 +193,25 @@ int main(void)
         CHECK(patOfsHarry == 5, "grazing the log at low height still hits");
     }
 
+    /* ---- jump clearance underground: apex clears the scorpion ---- */
+    {
+        game_init();
+        noGameScroll = 0;
+        randomv = 0x16;                  /* scene 2: no ladder -> scorpion */
+        room_decode();
+        game_refresh_objects();
+        timerHi = 0x19;
+        xPosHarry = 76; xPosScorpion = 76;
+        yPosHarry = 78;                  /* mid-jump, above the scorpion */
+        patIdHarry = ID_KNEEING;
+        jumpIndex = 10;
+        game_frame();
+        CHECK(livesPat == 0xA0 && noGameScroll == 0, "clears the scorpion mid-jump");
+        yPosHarry = 84; jumpIndex = 10;  /* grazing its claws: must die */
+        game_frame();
+        CHECK(noGameScroll >= 0x80, "grazing the scorpion is lethal");
+    }
+
     /* ---- croco bounds: open vs closed jaws ---- */
     {
         game_init();

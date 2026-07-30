@@ -1,6 +1,6 @@
 out/
 src/gen/
-src/boot/
+src/boot/sega.s
 third_party/
 rom/
 tests/out/

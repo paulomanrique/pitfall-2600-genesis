@@ -83,8 +83,10 @@
 
 #define HARRY_Y0     66    /* harry top line = HARRY_Y0 + yPosHarry (+kneel) */
 #define OBJ_TOP      111   /* ground object band: 16 rows */
-#define SCORP_TOP    156   /* scorpion band: 16 rows */
-#define WALL_TOP     141   /* wall: 32 rows (16-row pattern x2) */
+#define SCORP_TOP    159   /* K9 band start = HARRY_Y0+93: line-counted from
+                            * the kernel and verified against the reference
+                            * (wall spans lines 77-108 relative to K3) */
+#define WALL_TOP     143   /* wall: 31 lines at HARRY_Y0+77.. (K8+K9) */
 #define LIANA_TOP    32
 #define LIANA_ANCHOR 78    /* ball x carried over from the ladder RESBL
                             * (cycle-derived); HMCLR holds it until the K1

@@ -25,6 +25,13 @@ if ($jdk) { $env:JAVA_HOME = $jdk.Directory.Parent.FullName }
 $env:Path = "C:\SGDK\bin;$env:JAVA_HOME\bin;" + $env:Path
 
 & "C:\SGDK\bin\make.exe" -f "C:\SGDK\makefile.gen" $target
+if ($LASTEXITCODE -ne 0 -and $target -eq "") {
+    # make sometimes dies with "empty string invalid as file name" on stale
+    # out/ state; a clean retry recovers it
+    Write-Host "make failed; retrying after clean"
+    & "C:\SGDK\bin\make.exe" -f "C:\SGDK\makefile.gen" clean | Out-Null
+    & "C:\SGDK\bin\make.exe" -f "C:\SGDK\makefile.gen"
+}
 if ($LASTEXITCODE -eq 0 -and $target -eq "") {
     $r = Get-Item out\rom.bin
     Write-Host ("OK -> out/rom.bin ({0} KB)" -f [math]::Round($r.Length/1KB))

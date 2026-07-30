@@ -2,227 +2,217 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = Path(__file__).resolve().parent
-S = 8
+SIZE = (24, 32)
+SCALE = 8
 
 
-def canvas():
-    return Image.new("RGBA", (16, 24), (0, 0, 0, 0))
+def rect(d, box, color):
+    d.rectangle(box, fill=color)
 
 
-def px(draw, xy, color):
-    draw.rectangle(xy, fill=color)
+def poly(d, points, color):
+    d.polygon(points, fill=color)
 
 
-def save_variant(folder, palette, stand_fn, run_fn):
-    out = ROOT / folder
-    out.mkdir(parents=True, exist_ok=True)
-    for name, fn in (("stand", stand_fn), ("run", run_fn)):
-        im = canvas()
-        fn(ImageDraw.Draw(im), palette)
-        im.save(out / f"{name}.png")
+def face(d, p, cartoon=False, swept=False):
+    outline = p.get("outline")
+    if outline:
+        d.rounded_rectangle((7, 1, 16, 10), radius=2 if cartoon else 1, fill=outline)
+    skin_box = (8, 3, 15, 9) if outline else (8, 2, 15, 9)
+    rect(d, skin_box, p["skin"])
+    rect(d, (9, 8, 14, 9), p["skin_shadow"])
+    rect(d, (8, 1, 14, 3), p["hair"])
+    rect(d, (7, 2, 9, 5), p["hair"])
+    rect(d, (10, 1, 13, 1), p["hair_hi"])
+    if swept:
+        poly(d, [(13, 1), (18, 2), (16, 3), (14, 3)], p["hair"])
+        rect(d, (15, 1, 16, 1), p["hair_hi"])
+    eye = p.get("eye", p.get("outline", p["hair"]))
+    rect(d, (9, 5, 9, 5), eye)
+    rect(d, (14, 5, 14, 5), eye)
+    rect(d, (11, 6, 12, 6), p["skin_hi"])
+    rect(d, (11, 8, 13, 8), p.get("mouth", p["hair"]))
+    rect(d, (8, 6, 8, 7), p["skin_hi"])
 
 
-def faithful_stand(d, c):
-    # Compact 2600-like anatomy, enriched with face and two-tone shading.
-    px(d, (5, 1, 10, 2), c["hair"]); px(d, (4, 3, 11, 5), c["skin"])
-    px(d, (4, 3, 6, 3), c["hair"]); px(d, (5, 4, 5, 4), c["eye"])
-    px(d, (10, 4, 10, 4), c["eye"]); px(d, (7, 5, 9, 5), c["skin2"])
-    px(d, (4, 6, 11, 12), c["shirt"]); px(d, (9, 7, 11, 11), c["shirt2"])
-    px(d, (3, 7, 4, 14), c["skin"]); px(d, (11, 7, 12, 14), c["skin"])
-    px(d, (3, 13, 4, 15), c["skin2"]); px(d, (11, 13, 12, 15), c["skin2"])
-    px(d, (5, 12, 10, 13), c["belt"]); px(d, (5, 14, 10, 19), c["pants"])
-    px(d, (8, 14, 10, 19), c["pants2"]); px(d, (5, 19, 7, 22), c["pants"])
-    px(d, (9, 19, 11, 22), c["pants2"]); px(d, (4, 23, 7, 23), c["boot"])
-    px(d, (9, 23, 12, 23), c["boot"])
+def torso(d, p, explorer=False, cartoon=False):
+    outline = p.get("outline")
+    if outline:
+        poly(d, [(7, 10), (16, 10), (18, 13), (17, 21), (6, 21), (5, 13)], outline)
+        body = [(8, 11), (15, 11), (16, 14), (15, 20), (8, 20), (7, 14)]
+    else:
+        body = [(7, 10), (16, 10), (17, 14), (16, 20), (7, 20), (6, 14)]
+    poly(d, body, p["shirt"])
+    poly(d, [(13, 11), (16, 12), (15, 19), (12, 19)], p["shirt_shadow"])
+    rect(d, (8, 11, 12, 11), p["shirt_hi"])
+    rect(d, (8, 15, 9, 15), p["shirt_hi"])
+    rect(d, (9, 19, 14, 19), p["shirt_shadow"])
+    if explorer:
+        rect(d, (9, 10, 14, 11), p["scarf"])
+        for i in range(8):
+            rect(d, (8 + i, 11 + i, 8 + i, 11 + i), p["strap"])
+        rect(d, (15, 17, 18, 21), p["satchel"])
+        rect(d, (16, 18, 17, 18), p["shirt_hi"])
+    elif cartoon:
+        rect(d, (8, 12, 10, 13), p["shirt_hi"])
+        rect(d, (14, 12, 15, 17), p["shirt_hi"])
+    rect(d, (7, 20, 16, 21), p["belt"])
+    rect(d, (11, 20, 12, 21), p.get("buckle", p["shirt_hi"]))
 
 
-def faithful_run(d, c):
-    px(d, (5, 1, 10, 2), c["hair"]); px(d, (4, 3, 11, 5), c["skin"])
-    px(d, (4, 3, 6, 3), c["hair"]); px(d, (5, 4, 5, 4), c["eye"])
-    px(d, (10, 4, 10, 4), c["eye"]); px(d, (4, 6, 11, 12), c["shirt"])
-    px(d, (9, 7, 11, 11), c["shirt2"]); px(d, (2, 7, 4, 9), c["skin"])
-    px(d, (1, 9, 3, 11), c["skin2"]); px(d, (11, 8, 13, 10), c["skin"])
-    px(d, (13, 10, 14, 12), c["skin2"]); px(d, (5, 12, 10, 13), c["belt"])
-    px(d, (5, 14, 10, 17), c["pants"]); px(d, (8, 14, 10, 17), c["pants2"])
-    d.polygon([(6, 17), (8, 17), (5, 22), (3, 22)], fill=c["pants"])
-    d.polygon([(9, 17), (11, 18), (13, 22), (11, 22)], fill=c["pants2"])
-    px(d, (2, 23, 5, 23), c["boot"]); px(d, (11, 23, 14, 23), c["boot"])
+def stand_arms(d, p, explorer=False):
+    outline = p.get("outline")
+    if outline:
+        rect(d, (4, 12, 7, 21), outline)
+        rect(d, (16, 12, 19, 21), outline)
+        rect(d, (4, 20, 7, 23), outline)
+        rect(d, (16, 20, 19, 23), outline)
+    rect(d, (5, 12, 6, 19), p["skin"])
+    rect(d, (17, 12, 18, 19), p["skin_shadow"])
+    hand = p.get("glove", p["skin"])
+    rect(d, (4 if outline else 5, 20, 6, 22), hand)
+    rect(d, (17, 20, 19 if outline else 18, 22), hand)
+    rect(d, (5, 20, 5, 20), p["skin_hi"] if not explorer else hand)
 
 
-def sega_stand(d, c):
-    # Narrow dark contour, athletic torso, highlighted hair and muscles.
-    d.polygon([(5, 0), (10, 0), (12, 2), (11, 6), (4, 6), (3, 3)], fill=c["outline"])
-    d.polygon([(5, 1), (9, 1), (11, 3), (10, 5), (5, 5), (4, 3)], fill=c["skin"])
-    px(d, (4, 1, 9, 2), c["hair"]); px(d, (7, 0, 10, 1), c["hair2"])
-    px(d, (5, 3, 5, 3), c["eye"]); px(d, (9, 3, 10, 3), c["eye"])
-    px(d, (6, 5, 9, 5), c["skin2"])
-    d.polygon([(4, 6), (11, 6), (12, 12), (10, 14), (5, 14), (3, 12)], fill=c["outline"])
-    d.polygon([(5, 7), (10, 7), (11, 12), (9, 13), (6, 13), (4, 11)], fill=c["shirt"])
-    px(d, (8, 7, 10, 12), c["shirt2"]); px(d, (3, 7, 4, 13), c["skin"])
-    px(d, (2, 10, 3, 15), c["skin2"]); px(d, (11, 7, 12, 13), c["skin"])
-    px(d, (12, 11, 13, 15), c["skin2"]); px(d, (5, 13, 10, 14), c["belt"])
-    d.polygon([(5, 15), (10, 15), (11, 18), (10, 22), (8, 22), (8, 18), (7, 18), (7, 22), (5, 22), (4, 18)], fill=c["pants"])
-    px(d, (8, 15, 10, 21), c["pants2"]); px(d, (4, 23, 7, 23), c["boot"])
-    px(d, (8, 23, 11, 23), c["boot"])
+def run_arms(d, p, explorer=False):
+    outline = p.get("outline")
+    back = [(7, 12), (5, 12), (2, 16), (3, 18), (8, 15)]
+    front = [(16, 12), (18, 13), (21, 18), (20, 20), (15, 16)]
+    if outline:
+        poly(d, back, outline)
+        poly(d, front, outline)
+        poly(d, [(3, 15), (1, 17), (2, 20), (5, 18)], outline)
+        poly(d, [(20, 17), (22, 19), (21, 22), (19, 20)], outline)
+    poly(d, [(7, 13), (5, 13), (3, 16), (4, 17), (8, 14)], p["skin"])
+    poly(d, [(16, 13), (18, 14), (20, 18), (19, 19), (15, 15)], p["skin_shadow"])
+    hand = p.get("glove", p["skin"])
+    rect(d, (2, 17, 4, 19), hand)
+    rect(d, (19, 19, 21, 21), hand)
+    rect(d, (3, 17, 3, 17), p["skin_hi"] if not explorer else hand)
 
 
-def sega_run(d, c):
-    d.polygon([(5, 1), (9, 0), (13, 2), (11, 6), (4, 6), (3, 3)], fill=c["outline"])
-    d.polygon([(5, 2), (10, 2), (11, 4), (10, 5), (5, 5), (4, 3)], fill=c["skin"])
-    d.polygon([(4, 1), (9, 1), (11, 2), (14, 1), (12, 3), (6, 2)], fill=c["hair"])
-    px(d, (8, 0, 12, 1), c["hair2"]); px(d, (5, 3, 5, 3), c["eye"])
-    px(d, (9, 3, 10, 3), c["eye"]); px(d, (4, 6, 11, 13), c["outline"])
-    d.polygon([(5, 7), (10, 7), (11, 11), (9, 13), (5, 12), (4, 9)], fill=c["shirt"])
-    px(d, (8, 7, 10, 11), c["shirt2"])
-    d.polygon([(4, 7), (2, 8), (1, 11), (2, 12), (4, 10)], fill=c["skin"])
-    d.polygon([(11, 8), (13, 10), (14, 13), (13, 14), (11, 11)], fill=c["skin2"])
-    px(d, (5, 12, 10, 14), c["belt"]); px(d, (5, 15, 10, 17), c["pants"])
-    d.polygon([(6, 17), (8, 18), (5, 22), (2, 22), (4, 19)], fill=c["pants"])
-    d.polygon([(9, 17), (11, 18), (13, 22), (11, 22), (8, 19)], fill=c["pants2"])
-    px(d, (1, 23, 5, 23), c["boot"]); px(d, (11, 23, 14, 23), c["boot"])
+def stand_legs(d, p):
+    outline = p.get("outline")
+    if outline:
+        poly(d, [(7, 21), (16, 21), (17, 29), (15, 31), (11, 31),
+                 (11, 25), (10, 25), (10, 31), (6, 31), (6, 28)], outline)
+    poly(d, [(7, 22), (11, 22), (10, 29), (7, 29)], p["pants"])
+    poly(d, [(12, 22), (16, 22), (16, 29), (12, 29)], p["pants_shadow"])
+    rect(d, (8, 22, 9, 26), p["pants_hi"])
+    rect(d, (13, 23, 13, 27), p["pants_hi"])
+    rect(d, (6, 29, 10, 31), p["boot"])
+    rect(d, (12, 29, 17, 31), p["boot"])
+    rect(d, (7, 29, 9, 29), p["boot_hi"])
+    rect(d, (13, 29, 15, 29), p["boot_hi"])
 
 
-def cartoon_stand(d, c):
-    # Oversized head, one-pixel eyes, broad outlined mitten-like limbs.
-    d.rounded_rectangle((3, 0, 12, 8), radius=2, fill=c["black"])
-    d.rectangle((4, 2, 11, 7), fill=c["skin"]); px(d, (4, 1, 10, 2), c["hair"])
-    px(d, (3, 2, 5, 4), c["hair"]); px(d, (5, 4, 5, 5), c["black"])
-    px(d, (10, 4, 10, 5), c["black"]); px(d, (7, 6, 9, 6), c["pink"])
-    d.rounded_rectangle((3, 8, 12, 15), radius=2, fill=c["black"])
-    px(d, (4, 9, 11, 14), c["green"]); px(d, (8, 9, 11, 13), c["lime"])
-    px(d, (1, 9, 3, 15), c["black"]); px(d, (2, 10, 3, 14), c["skin"])
-    px(d, (12, 9, 14, 15), c["black"]); px(d, (12, 10, 13, 14), c["skin"])
-    px(d, (4, 15, 11, 16), c["black"]); px(d, (5, 17, 10, 22), c["green2"])
-    px(d, (4, 17, 7, 22), c["green"]); px(d, (4, 22, 7, 23), c["black"])
-    px(d, (9, 22, 12, 23), c["black"])
+def run_legs(d, p):
+    outline = p.get("outline")
+    if outline:
+        poly(d, [(7, 21), (15, 21), (18, 24), (21, 29), (20, 31),
+                 (15, 31), (14, 29), (12, 27), (8, 31), (2, 31),
+                 (2, 28), (7, 24)], outline)
+    poly(d, [(7, 22), (11, 22), (10, 25), (7, 29), (3, 29), (7, 24)], p["pants"])
+    poly(d, [(11, 22), (15, 22), (17, 25), (20, 29), (16, 29), (12, 26)], p["pants_shadow"])
+    rect(d, (7, 24, 8, 25), p["pants_hi"])
+    rect(d, (14, 23, 15, 25), p["pants_hi"])
+    rect(d, (2, 29, 8, 31), p["boot"])
+    rect(d, (16, 29, 21, 31), p["boot"])
+    rect(d, (3, 29, 6, 29), p["boot_hi"])
+    rect(d, (17, 29, 19, 29), p["boot_hi"])
 
 
-def cartoon_run(d, c):
-    d.rounded_rectangle((3, 0, 12, 8), radius=2, fill=c["black"])
-    d.rectangle((4, 2, 11, 7), fill=c["skin"]); px(d, (4, 1, 10, 2), c["hair"])
-    px(d, (3, 2, 5, 4), c["hair"]); px(d, (5, 4, 5, 5), c["black"])
-    px(d, (10, 4, 10, 5), c["black"]); px(d, (7, 6, 9, 6), c["pink"])
-    d.rounded_rectangle((3, 8, 12, 15), radius=2, fill=c["black"])
-    px(d, (4, 9, 11, 14), c["green"]); px(d, (8, 9, 11, 13), c["lime"])
-    d.polygon([(4, 9), (2, 9), (0, 12), (1, 14), (4, 12)], fill=c["black"])
-    px(d, (1, 11, 3, 12), c["skin"])
-    d.polygon([(11, 9), (13, 10), (15, 13), (14, 15), (11, 12)], fill=c["black"])
-    px(d, (12, 11, 14, 13), c["skin"]); px(d, (4, 15, 11, 16), c["black"])
-    d.polygon([(5, 17), (8, 17), (5, 22), (2, 22), (3, 20)], fill=c["green"])
-    d.polygon([(8, 17), (11, 18), (13, 22), (10, 22), (7, 19)], fill=c["green2"])
-    px(d, (1, 22, 5, 23), c["black"]); px(d, (10, 22, 14, 23), c["black"])
-
-
-def explorer_stand(d, c):
-    # Muted expedition gear: neck scarf, diagonal satchel strap and pouch.
-    px(d, (5, 1, 10, 1), c["hair"]); px(d, (4, 2, 11, 5), c["skin"])
-    px(d, (4, 2, 6, 3), c["hair"]); px(d, (10, 2, 11, 3), c["hair"])
-    px(d, (5, 4, 5, 4), c["dark"]); px(d, (9, 4, 9, 4), c["dark"])
-    px(d, (6, 5, 9, 5), c["stubble"]); px(d, (5, 6, 10, 7), c["scarf"])
-    px(d, (4, 7, 11, 14), c["olive"]); px(d, (9, 8, 11, 13), c["olive2"])
-    for i in range(7):
-        px(d, (5+i, 7+i, 5+i, 8+i), c["strap"])
-    px(d, (3, 8, 4, 15), c["skin"]); px(d, (11, 8, 12, 15), c["skin2"])
-    px(d, (3, 14, 4, 16), c["glove"]); px(d, (11, 14, 12, 16), c["glove"])
-    px(d, (5, 14, 10, 15), c["belt"]); px(d, (10, 12, 12, 16), c["satchel"])
-    px(d, (5, 16, 10, 22), c["pants"]); px(d, (8, 16, 10, 22), c["pants2"])
-    px(d, (4, 23, 7, 23), c["boot"]); px(d, (8, 23, 11, 23), c["boot"])
-
-
-def explorer_run(d, c):
-    px(d, (5, 1, 10, 1), c["hair"]); px(d, (4, 2, 11, 5), c["skin"])
-    px(d, (4, 2, 6, 3), c["hair"]); px(d, (5, 4, 5, 4), c["dark"])
-    px(d, (9, 4, 9, 4), c["dark"]); px(d, (6, 5, 9, 5), c["stubble"])
-    px(d, (5, 6, 10, 7), c["scarf"]); px(d, (4, 7, 11, 14), c["olive"])
-    px(d, (9, 8, 11, 13), c["olive2"])
-    for i in range(7):
-        px(d, (5+i, 7+i, 5+i, 7+i), c["strap"])
-    d.polygon([(4, 8), (2, 9), (1, 12), (2, 13), (4, 11)], fill=c["skin"])
-    d.polygon([(11, 8), (13, 10), (14, 13), (13, 14), (11, 11)], fill=c["skin2"])
-    px(d, (1, 12, 2, 14), c["glove"]); px(d, (13, 13, 14, 15), c["glove"])
-    px(d, (5, 14, 10, 15), c["belt"]); px(d, (10, 12, 12, 16), c["satchel"])
-    px(d, (5, 16, 10, 18), c["pants"])
-    d.polygon([(6, 18), (8, 18), (5, 22), (2, 22)], fill=c["pants"])
-    d.polygon([(9, 18), (11, 19), (13, 22), (10, 22), (8, 20)], fill=c["pants2"])
-    px(d, (1, 23, 5, 23), c["boot"]); px(d, (10, 23, 14, 23), c["boot"])
-
-
-def minimal_stand(d, c):
-    # Flat color blocks, no contour color; silhouette comes from clean geometry.
-    px(d, (5, 1, 10, 2), c["hair"]); px(d, (4, 3, 11, 6), c["skin"])
-    px(d, (4, 3, 6, 4), c["hair"]); px(d, (4, 7, 11, 13), c["shirt"])
-    px(d, (3, 8, 4, 15), c["skin"]); px(d, (11, 8, 12, 15), c["skin"])
-    px(d, (5, 13, 10, 14), c["belt"]); px(d, (5, 15, 10, 19), c["pants"])
-    px(d, (5, 19, 7, 22), c["pants"]); px(d, (9, 19, 11, 22), c["pants"])
-    px(d, (4, 23, 7, 23), c["boots"]); px(d, (9, 23, 12, 23), c["boots"])
-
-
-def minimal_run(d, c):
-    px(d, (5, 1, 10, 2), c["hair"]); px(d, (4, 3, 11, 6), c["skin"])
-    px(d, (4, 3, 6, 4), c["hair"]); px(d, (4, 7, 11, 13), c["shirt"])
-    d.polygon([(4, 8), (2, 9), (1, 12), (2, 13), (5, 10)], fill=c["skin"])
-    d.polygon([(11, 8), (13, 10), (14, 13), (13, 14), (10, 10)], fill=c["skin"])
-    px(d, (5, 13, 10, 14), c["belt"]); px(d, (5, 15, 10, 17), c["pants"])
-    d.polygon([(6, 17), (8, 18), (5, 22), (2, 22)], fill=c["pants"])
-    d.polygon([(9, 17), (11, 19), (13, 22), (10, 22), (8, 19)], fill=c["pants"])
-    px(d, (1, 23, 5, 23), c["boots"]); px(d, (10, 23, 14, 23), c["boots"])
+def draw_pose(p, running=False, explorer=False, cartoon=False, swept=False):
+    im = Image.new("RGBA", SIZE, (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    face(d, p, cartoon=cartoon, swept=swept and running)
+    torso(d, p, explorer=explorer, cartoon=cartoon)
+    if running:
+        run_arms(d, p, explorer=explorer)
+        run_legs(d, p)
+    else:
+        stand_arms(d, p, explorer=explorer)
+        stand_legs(d, p)
+    return im
 
 
 VARIANTS = [
     ("variant1-faithful-plus", {
-        "hair": "#5A2C18", "skin": "#F08A86", "skin2": "#C95F62", "eye": "#241711",
-        "shirt": "#3A8D3B", "shirt2": "#226329", "pants": "#347A38", "pants2": "#20562A",
-        "belt": "#6B3C1E", "boot": "#321D18"}, faithful_stand, faithful_run),
+        "hair": "#5A2C18", "hair_hi": "#8A4826", "skin": "#E9877E",
+        "skin_hi": "#FFB09A", "skin_shadow": "#B95756", "eye": "#241711",
+        "shirt": "#378B42", "shirt_hi": "#63B653", "shirt_shadow": "#205D32",
+        "pants": "#30783C", "pants_hi": "#4B9A4A", "pants_shadow": "#1D512F",
+        "belt": "#6B3C1E", "boot": "#2E1B18", "boot_hi": "#59352A",
+    }, {}),
     ("variant2-sega-hero", {
-        "outline": "#17151B", "hair": "#633018", "hair2": "#B5652A", "skin": "#F29A88",
-        "skin2": "#C96362", "eye": "#201820", "shirt": "#2E9B50", "shirt2": "#70C75E",
-        "pants": "#28733D", "pants2": "#174B34", "belt": "#8A4B25", "boot": "#29202A"},
-     sega_stand, sega_run),
+        "outline": "#17151B", "hair": "#70351B", "hair_hi": "#C16A2D",
+        "skin": "#EF927F", "skin_hi": "#FFC0A0", "skin_shadow": "#B95658",
+        "eye": "#17151B", "shirt": "#29994E", "shirt_hi": "#7BD162",
+        "shirt_shadow": "#176236", "pants": "#247342", "pants_hi": "#45A25B",
+        "pants_shadow": "#123F31", "belt": "#784421", "buckle": "#7BD162",
+        "boot": "#26212A", "boot_hi": "#514354",
+    }, {"swept": True}),
     ("variant3-cartoon", {
-        "black": "#15151A", "hair": "#76351E", "skin": "#FF9D9D", "pink": "#D94E67",
-        "green": "#35A84B", "lime": "#84DD58", "green2": "#24743B"},
-     cartoon_stand, cartoon_run),
+        "outline": "#15151A", "hair": "#74361F", "hair_hi": "#B45B2E",
+        "skin": "#F99A91", "skin_hi": "#FFC0AA", "skin_shadow": "#D65E64",
+        "eye": "#15151A", "mouth": "#B43E56", "shirt": "#35A84B",
+        "shirt_hi": "#8ADD5D", "shirt_shadow": "#20713B",
+        "pants": "#278443", "pants_hi": "#55B951", "pants_shadow": "#185634",
+        "belt": "#15151A", "boot": "#15151A", "boot_hi": "#4B4650",
+    }, {"cartoon": True}),
     ("variant4-explorer", {
-        "hair": "#4A2D1C", "skin": "#D98676", "skin2": "#B9635D", "dark": "#27241F",
-        "stubble": "#704A3C", "scarf": "#9B5535", "olive": "#68743B", "olive2": "#424D2B",
-        "strap": "#5A3825", "satchel": "#80512F", "glove": "#493525", "belt": "#342A20",
-        "pants": "#566A3D", "pants2": "#35472E", "boot": "#2C2620"},
-     explorer_stand, explorer_run),
+        "hair": "#49301F", "hair_hi": "#745137", "skin": "#D98272",
+        "skin_hi": "#F4AA8A", "skin_shadow": "#AC5752", "eye": "#27241F",
+        "mouth": "#49301F", "shirt": "#69753E", "shirt_hi": "#929851",
+        "shirt_shadow": "#404D2C", "pants": "#586B40", "pants_hi": "#929851",
+        "pants_shadow": "#35482E", "belt": "#342A20", "boot": "#29231E",
+        "boot_hi": "#514437", "scarf": "#80512F", "strap": "#342A20",
+        "satchel": "#80512F", "glove": "#514437",
+    }, {"explorer": True}),
     ("variant5-minimal", {
-        "hair": "#54301F", "skin": "#ED8C84", "shirt": "#278D4C",
-        "pants": "#175F3E", "belt": "#68412A", "boots": "#2B2422"},
-     minimal_stand, minimal_run),
+        "hair": "#54301F", "hair_hi": "#8A4D2B", "skin": "#E8887F",
+        "skin_hi": "#FFAD96", "skin_shadow": "#BE5D59", "eye": "#2B2422",
+        "shirt": "#278D4C", "shirt_hi": "#55B862", "shirt_shadow": "#176038",
+        "pants": "#1A6942", "pants_hi": "#368552", "pants_shadow": "#10482F",
+        "belt": "#68412A", "boot": "#2B2422", "boot_hi": "#51413B",
+    }, {}),
 ]
 
 
+def generate():
+    for folder, palette, options in VARIANTS:
+        out = ROOT / folder
+        out.mkdir(exist_ok=True)
+        draw_pose(palette, **options).save(out / "stand.png")
+        draw_pose(palette, running=True, **options).save(out / "run.png")
+
+
 def make_preview():
-    panel_w, panel_h, title_h, gap = 280, 216, 22, 8
-    width, row_h = panel_w * 2 + gap * 3, title_h + panel_h
-    sheet = Image.new("RGB", (width, row_h * 5 + gap), "#D8D4B0")
-    draw = ImageDraw.Draw(sheet)
+    label_h, strip_h, gap = 18, 32 * SCALE, 8
+    strip_w = 2 * (24 * SCALE) + 3 * gap
+    width = 2 * strip_w + 3 * gap
+    row_h = label_h + strip_h + gap
+    sheet = Image.new("RGB", (width, 5 * row_h + gap), "#D8D4B0")
+    d = ImageDraw.Draw(sheet)
     font = ImageFont.load_default()
-    for row, (folder, *_rest) in enumerate(VARIANTS):
-        y0 = gap + row * row_h
-        draw.text((gap, y0), folder, fill="#171717", font=font)
+    for row, (folder, _, _) in enumerate(VARIANTS):
+        y = gap + row * row_h
+        d.text((gap, y + 3), folder, fill="#171717", font=font)
         for col, bg in enumerate(("#6CB84C", "#000000")):
-            x0 = gap + col * (panel_w + gap)
-            py = y0 + title_h
-            draw.rectangle((x0, py, x0 + panel_w - 1, py + panel_h - 1), fill=bg)
+            x = gap + col * (strip_w + gap)
+            sy = y + label_h
+            d.rectangle((x, sy, x + strip_w - 1, sy + strip_h - 1), fill=bg)
             for pose_i, pose in enumerate(("stand", "run")):
                 sprite = Image.open(ROOT / folder / f"{pose}.png").convert("RGBA")
-                large = sprite.resize((16 * S, 24 * S), Image.Resampling.NEAREST)
-                sx = x0 + 8 + pose_i * 136
-                sheet.paste(large, (sx, py + 4), large)
-                label_color = "#FFFFFF" if bg == "#000000" else "#102010"
-                draw.text((sx + 46, py + 198), pose, fill=label_color, font=font)
+                large = sprite.resize((24 * SCALE, 32 * SCALE), Image.Resampling.NEAREST)
+                sx = x + gap + pose_i * (24 * SCALE + gap)
+                sheet.paste(large, (sx, sy), large)
+                color = "#FFFFFF" if bg == "#000000" else "#102010"
+                d.text((sx + 4, sy + 4), pose, fill=color, font=font)
     sheet.save(ROOT / "preview.png")
 
 
-def main():
-    for args in VARIANTS:
-        save_variant(*args)
-    make_preview()
-
-
 if __name__ == "__main__":
-    main()
+    generate()
+    make_preview()

@@ -20,12 +20,24 @@ for variant in VARIANTS:
             failed = True
             continue
         with Image.open(path) as im:
-            colors = {rgba for rgba in im.convert("RGBA").getdata() if rgba[3] != 0}
+            rgba = im.convert("RGBA")
+            colors = {color for _, color in (rgba.getcolors(maxcolors=24 * 32) or []) if color[3] != 0}
             shared.update(colors)
-            ok = im.size == (16, 24) and im.mode == "RGBA" and len(colors) <= 15
+            alpha = rgba.getchannel("A")
+            feet_on_bottom = alpha.getbbox() is not None and alpha.getbbox()[3] == 32
+            transparent_bg = rgba.getpixel((0, 0))[3] == 0
+            ok = (
+                im.size == (24, 32)
+                and im.mode == "RGBA"
+                and len(colors) <= 15
+                and feet_on_bottom
+                and transparent_bg
+            )
             print(
                 f"{'PASS' if ok else 'FAIL'} {variant}/{pose}.png: "
-                f"{im.size[0]}x{im.size[1]} RGBA, {len(colors)} opaque colors"
+                f"{im.size[0]}x{im.size[1]} RGBA, {len(colors)} opaque colors, "
+                f"bottom={'yes' if feet_on_bottom else 'no'}, "
+                f"transparent={'yes' if transparent_bg else 'no'}"
             )
             failed |= not ok
     shared_ok = len(shared) <= 15

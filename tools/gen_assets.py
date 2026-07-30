@@ -377,6 +377,21 @@ def main():
         tiles.add_tile(px)
     defines["GT_SCALLOP_WOOD"] = first
 
+    # remaster: 2x-stretched scallop (4 lines per PF row -> 16 lines over two
+    # tile rows). Index: base + mask*2 + half (0 = rows 0-1, 1 = rows 2-3).
+    def scallop2(bg):
+        first2 = tiles.count
+        for mask in range(16):
+            for half in range(2):
+                px = []
+                for r in (half * 2, half * 2 + 1):
+                    c = BG["leaves"] if (mask >> r) & 1 else bg
+                    px += [[c] * 8] * 4
+                tiles.add_tile(px)
+        return first2
+    defines["GT_SCALLOP2"] = scallop2(0)
+    defines["GT_SCALLOP2_WOOD"] = scallop2(BG["wood"])
+
     # ---- vertical split tiles for the ground/pit/ceiling bands
     # order: pairs x direction x k(1..7)
     split_pairs = [("DIRT_BLACK", BG["dirt"], BG["black"]),
@@ -465,6 +480,26 @@ def main():
         cols += [39 - c for c in cols]
         trunkCols.append(sorted(cols))
 
+    # remaster vertical layout: logic content line (2600 coords, HARRY_Y0
+    # space) -> screen line. Gameplay stays in 2600 coordinates; only the
+    # renderer stretches. Bands: (logic_start, logic_len, screen_start,
+    # screen_len). HUD band (0-31) and copyright are gone; cave doubles.
+    Y_BANDS = [
+        (32, 24, 0, 32),      # canopy solid      x1.33
+        (56, 8, 32, 16),      # scallop edge      x2
+        (64, 48, 48, 72),     # jungle air        x1.5
+        (112, 16, 120, 16),   # dirt/pits         x1
+        (128, 16, 136, 16),   # underground ceil  x1
+        (144, 32, 152, 64),   # cave              x2
+        (176, 16, 216, 8),    # (tail, unused by sprites)
+    ]
+    ymap = [0] * 192
+    for l in range(192):
+        for ls, ll, ss, sl in Y_BANDS:
+            if ls <= l < ls + ll:
+                ymap[l] = min(223, ss + (l - ls) * sl // ll)
+                break
+
     # TIA AUDC=1 is a 4-bit poly pulse train with ~53% duty -- effectively a
     # rough SQUARE at 31399.5/(f+1)/15 Hz. Two PSG mappings:
     #  - tia2psgTone: direct square tone (N = 3579545/(32*freq) ~ 53.43*(f+1));
@@ -518,6 +553,7 @@ extern const u8  trunkColCnt[4];
 extern const u8  crBytes[104];
 extern const u16 tia2psg[32];
 extern const u16 tia2psgTone[32];
+extern const u8  yMapTab[192];
 extern const u16 harryFrameTile[9];
 extern const u16 objFrameTile[17];
 extern const u8  objBoxTab[17][4];
@@ -568,6 +604,10 @@ extern const u8  objPatR[17][16];
         c.write(c_bytes("crBytes", cr))
         c.write("const u16 tia2psg[32] = { " + ", ".join(str(v) for v in tia2psg) + " };\n")
         c.write("const u16 tia2psgTone[32] = { " + ", ".join(str(v) for v in tia2psgTone) + " };\n")
+        c.write("const u8 yMapTab[192] = {\n")
+        for i in range(0, 192, 16):
+            c.write("  " + ", ".join(str(v) for v in ymap[i:i+16]) + ",\n")
+        c.write("};\n")
         c.write("const u16 harryFrameTile[9] = { " +
                 ", ".join(str(defines[f"GT_HARRY{i}"]) for i in range(9)) + " };\n")
         c.write("const u16 objFrameTile[17] = { " +

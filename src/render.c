@@ -1,32 +1,28 @@
 /* Renderer: the only module that talks to the VDP.
  *
- * H40 320x224. One 2600 pixel = 2x1 MD pixels (exact aspect: both span the
- * full active width, scanlines map 1:1). The 192 content lines sit 16 lines
- * from the top; the 40 playfield "pixels" of the 2600 map exactly onto the
- * 40 tile columns of the plane.
+ * REMASTER layout: gameplay logic stays in original 2600 coordinates; the
+ * renderer converts x (2600 px -> 2x1 MD px) and maps vertical positions
+ * through yMapTab (generated), which stretches the world over the full 224
+ * lines: the dedicated HUD band and the copyright strip are gone (the HUD
+ * floats over the canopy), the jungle air band grows 1.5x and the cave 2x.
+ * Sprites are anchored by their feet through the map, so the same logic
+ * positions land on the stretched bands.
  *
- * Background = plane A, rebuilt into a RAM map buffer and row-DMA'd on room
- * change (hard cut, like the original). Harry/objects/liana/branches =
- * hardware sprites. The liana is re-plotted per line into dynamic tiles each
- * frame, running the same phase-accumulator walk the 2600 kernel runs per
- * scanline. Collision flags for the next logic frame are latched here.
+ * Background = plane A over a plane-B green backdrop, rebuilt into a RAM map
+ * and row-DMA'd on room change. Harry/objects/liana/branches = hardware
+ * sprites. TIA priority tricks are reproduced with plane/sprite priority
+ * bits (see the notes at each site).
  */
 #include "game.h"
 
 #define MDX(x)   ((s16)(x) * 2)
-#define MDY(ln)  ((s16)(ln) + 16)
 /* VDP_setSpriteFull takes screen coordinates (adds 0x80 itself) */
 #define HWX(sx)  (sx)
 #define HWY(sy)  (sy)
-/* Player draw offset vs position value: pixel-measured as 0 against the
- * reference (Harry face at x19-21 for xPos 16; log at 125-131 for 124).
- * Note the original HMOVE-blanks 2600 x 0..7 every line; measurements of
- * Stella captures must treat the first visible column as x=8. */
-#define SPR_XOFS 0
+#define SPR_XOFS 0   /* players draw at exactly their position value */
 
 #define VT_BASE   TILE_USER_INDEX
-#define VT_LIANA  (VT_BASE + GFX_TILE_COUNT)      /* 11 groups x 4 tiles */
-#define VT_CR     (VT_LIANA + 44)                 /* copyright: 6 slots x 4 */
+#define VT_LIANA  (VT_BASE + GFX_TILE_COUNT)      /* 15 groups x 4 tiles */
 #define TILEA(i)  (VT_BASE + (i))
 
 #define A_BG(t)      TILE_ATTR_FULL(PAL0, 0, 0, 0, TILEA(t))
@@ -35,21 +31,32 @@
 /* PAL1 color index used for the liana rope (BROWN-2, see gen_assets PAL1) */
 #define LIANA_COLOR  5
 
-static u16 mapBuf[24][64];      /* content rows; plane row = content row + 2 */
-static u32 lianaBuf[44 * 8];
-static u8  lastPf2[8];          /* pit-band change detection */
-static u32 dirtyRows;           /* bit r = content row r needs a row DMA */
+#define LIANA_GROUPS 15
 
-u16 vtCr(u8 slot, u8 idx) { return VT_CR + slot * 2 + idx; }
+static u16 mapBuf[28][64];      /* full-screen plane map, 28 rows */
+static u32 lianaBuf[LIANA_GROUPS * 4 * 8];
+static u8  lastPf2[8];          /* pit-band change detection */
+static u32 dirtyRows;           /* bit r = row r needs a row DMA */
+
+extern void hud_invalidate(void);
 
 /* single write path for plane cells: everything (room bands, HUD digits)
  * goes through the RAM map, flushed as row DMAs -- no write-order races */
-void render_set_cell(u8 contentRow, u8 col, u16 attr)
+void render_set_cell(u8 row, u8 col, u16 attr)
 {
-    if (mapBuf[contentRow][col] != attr) {
-        mapBuf[contentRow][col] = attr;
-        dirtyRows |= (u32)1 << contentRow;
+    if (mapBuf[row][col] != attr) {
+        mapBuf[row][col] = attr;
+        dirtyRows |= (u32)1 << row;
     }
+}
+
+/* feet-anchored vertical placement: logic content line of the sprite's
+ * bottom row -> screen line of its top, for a sprite h lines tall */
+static s16 anchor_top(s16 feetLine, u8 h)
+{
+    if (feetLine < 0 || feetLine > 191)
+        return 224;                     /* offscreen (sky-fall wrap etc.) */
+    return (s16)yMapTab[feetLine] - h + 1;
 }
 
 /* ------------------------------------------------------------ pit bands */
@@ -78,90 +85,83 @@ static u8 pf2ColBit(u8 pat, u8 col)   /* col 12..27 -> PF2 bit (mirrored) */
 static void update_pit_rows(void)
 {
     for (u8 c = 0; c < 40; c++) {
-        u16 t14 = A_BG(GT_SOL_DIRT), t15 = A_BG(GT_SOL_DIRT);
-        u16 t16 = A_BG(GT_SOL_BROWN);
-        u16 t17 = A_BG(GT_SPLIT_BROWN_BLACK_TOP + 3);   /* 4 brown lines */
+        u16 t15 = A_BG(GT_SOL_DIRT), t16 = A_BG(GT_SOL_DIRT);
+        u16 t17 = A_BG(GT_SOL_BROWN);
+        u16 t18 = A_BG(GT_SPLIT_BROWN_BLACK_TOP + 3);   /* 4 brown lines */
         if (c >= 12 && c <= 27) {
-            /* row 14: pad line + K5 pattern (pit widens downward) */
+            /* dirt upper row: pad line + K5 pattern (pit widens downward) */
             u8 k = 1;
             while (k < 8 && pf2ColBit(pf2Rows[7 - k], c)) k++;
-            t14 = (k == 8) ? A_BG(GT_SOL_DIRT) : splitTop(k);
-            /* row 15: K6 pattern (pit narrows again) */
+            t15 = (k == 8) ? A_BG(GT_SOL_DIRT) : splitTop(k);
+            /* dirt lower row: K6 pattern (pit narrows again) */
             u8 g = 0;
             while (g < 8 && !pf2ColBit(pf2Rows[(g < 7) ? g : 6], c)) g++;
-            t15 = (g == 0) ? A_BG(GT_SOL_DIRT) : (g == 8) ? solidPit() : splitBot(g);
+            t16 = (g == 0) ? A_BG(GT_SOL_DIRT) : (g == 8) ? solidPit() : splitBot(g);
             /* underground ceiling: hole continues through it (ladder rooms) */
             if (!pf2ColBit(pf2QuickSand, c))
-                t16 = t17 = A_BG(GT_SOL_BLACK);
+                t17 = t18 = A_BG(GT_SOL_BLACK);
         }
-        mapBuf[14][c] = t14;
-        /* lower pit band = the original's kernel stripe 6, which draws
-         * objects but NOT Harry: high priority hides the (low-priority)
-         * Harry sprite so he sinks "into" water/pits; object sprites carry
-         * the sprite priority bit and stay above it */
-        mapBuf[15][c] = t15 | TILE_ATTR_PRIORITY_MASK;
-        /* underground ceiling: ContKernel sets playfield priority ON in
-         * no-ladder scenes (CTRLPF %100101), so the sinking Harry vanishes
-         * behind it; ladder scenes run with priority OFF and show him
-         * falling through the hole */
+        mapBuf[15][c] = t15;
+        /* K6 draws objects but NOT Harry: high priority hides the sinking
+         * (low-priority) Harry; object sprites carry the priority bit */
+        mapBuf[16][c] = t16 | TILE_ATTR_PRIORITY_MASK;
+        /* ContKernel sets playfield priority ON in no-ladder scenes: the
+         * ceiling swallows the sinking Harry; ladder scenes show him fall */
         if (!ladderFlag) {
-            t16 |= TILE_ATTR_PRIORITY_MASK;
             t17 |= TILE_ATTR_PRIORITY_MASK;
+            t18 |= TILE_ATTR_PRIORITY_MASK;
         }
-        mapBuf[16][c] = t16;
         mapBuf[17][c] = t17;
+        mapBuf[18][c] = t18;
     }
     if (ladderFlag) {
-        for (u8 r = 16; r < 21; r++) {
+        for (u8 r = 17; r < 26; r++) {
             mapBuf[r][19] = A_BG(GT_LADDER_L);   /* rungs at 2600 78-81 */
             mapBuf[r][20] = A_BG(GT_LADDER_R);
         }
-        mapBuf[21][19] = A_BG(GT_LADDER_LF);     /* down to the cave floor */
-        mapBuf[21][20] = A_BG(GT_LADDER_RF);
+        mapBuf[26][19] = A_BG(GT_LADDER_LF);     /* down to the cave floor */
+        mapBuf[26][20] = A_BG(GT_LADDER_RF);
     }
-    dirtyRows |= 0x3C000;               /* rows 14..17 */
+    dirtyRows |= 0x78000;               /* rows 15..18 */
 }
 
 /* --------------------------------------------------------- room rebuild */
 
 static void rebuild_room(void)
 {
-    /* rows 4-6: solid canopy; row 7: scallop edge (both above sprites);
-     * trunk columns use the wood-backed scallop so the tree stays brown
-     * up to the leaves, as the original's playfield priority does */
+    /* rows 0-3: solid canopy (the HUD floats over it; hud_invalidate()
+     * repaints the glyph cells after this wipes them) */
+    for (u8 r = 0; r < 4; r++)
+        for (u8 c = 0; c < 40; c++)
+            mapBuf[r][c] = A_BG_HI(GT_SOL_LEAVES);
+    /* rows 4-5: 2x scallop edge; trunk columns show wood in the gaps */
     for (u8 c = 0; c < 40; c++) {
-        mapBuf[4][c] = mapBuf[5][c] = mapBuf[6][c] = A_BG_HI(GT_SOL_LEAVES);
-        mapBuf[7][c] = A_BG_HI(GT_SCALLOP + leafMask[treePat][c]);
+        mapBuf[4][c] = A_BG_HI(GT_SCALLOP2 + leafMask[treePat][c] * 2);
+        mapBuf[5][c] = A_BG_HI(GT_SCALLOP2 + leafMask[treePat][c] * 2 + 1);
     }
     for (u8 i = 0; i < trunkColCnt[treePat]; i++) {
         u8 c = trunkCols[treePat][i];
-        mapBuf[7][c] = A_BG_HI(GT_SCALLOP_WOOD + leafMask[treePat][c]);
+        mapBuf[4][c] = A_BG_HI(GT_SCALLOP2_WOOD + leafMask[treePat][c] * 2);
+        mapBuf[5][c] = A_BG_HI(GT_SCALLOP2_WOOD + leafMask[treePat][c] * 2 + 1);
     }
-    /* rows 8-13: jungle air (transparent -> plane B green) + tree trunks */
-    for (u8 r = 8; r < 14; r++)
+    /* rows 6-14: jungle air (transparent -> plane B green) + tree trunks */
+    for (u8 r = 6; r < 15; r++)
         for (u8 c = 0; c < 40; c++)
             mapBuf[r][c] = 0;
     for (u8 i = 0; i < trunkColCnt[treePat]; i++)
-        for (u8 r = 8; r < 14; r++)
+        for (u8 r = 6; r < 15; r++)
             mapBuf[r][trunkCols[treePat][i]] = A_BG(GT_SOL_WOOD);
-    /* rows 18-21: cave. The floor strip is the copyright-setup lines'
-     * solid playfield: it starts 2 lines BELOW Harry's underground feet
-     * (kernel-relative 109..115), i.e. content 175-181 */
-    for (u8 r = 18; r < 22; r++)
+    /* rows 19-25: cave; rows 26-27: the floor strip transition */
+    for (u8 r = 19; r < 26; r++)
         for (u8 c = 0; c < 40; c++)
             mapBuf[r][c] = A_BG(GT_SOL_BLACK);
     for (u8 c = 0; c < 40; c++) {
-        mapBuf[21][c] = A_BG(GT_SPLIT_DIRT_BLACK_BOT + 6);  /* last line dirt */
-        mapBuf[22][c] = A_BG(GT_SPLIT_DIRT_BLACK_TOP + 5);  /* 6 dirt + 2 black */
-        mapBuf[23][c] = A_BG(GT_SOL_BLACK);
+        mapBuf[26][c] = A_BG(GT_SPLIT_DIRT_BLACK_BOT + 5);  /* 2 dirt lines */
+        mapBuf[27][c] = A_BG(GT_SPLIT_DIRT_BLACK_TOP + 5);  /* 6 dirt + 2 black */
     }
-    /* row 23: copyright strip (dynamic tiles at fixed cells) */
-    for (u8 k = 0; k < 6; k++) {
-        mapBuf[23][4 + k * 2]     = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 0));
-        mapBuf[23][4 + k * 2 + 1] = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 1));
-    }
-    dirtyRows |= 0xFC3FF0;          /* rows 4..13 and 18..23 */
+    dirtyRows |= 0x0FFFFFFF;
     lastPf2[0] ^= 0xFF;             /* force pit-row refresh */
+    hud_invalidate();
 }
 
 /* -------------------------------------------------------------- sprites */
@@ -171,15 +171,6 @@ static const u8 copyOffs[7][3] = {
     {0, 0xFF, 0xFF}, {0, 16, 0xFF}, {0, 32, 0xFF}, {0, 16, 32},
     {0, 0xFF, 0xFF}, {0, 0xFF, 0xFF}, {0, 32, 64},
 };
-
-static u8 obj_frame_tile(u16 *tile)
-{
-    /* returns 0 if nothing to draw; frame selected by the game logic */
-    if (dispFrameId == OF_NONE)
-        return 0;
-    *tile = objFrameTile[dispFrameId];
-    return 1;
-}
 
 static void plot_liana_px(u8 grp, u8 row, s16 px)
 {
@@ -197,15 +188,8 @@ void render_init(void)
     PAL_setColors(0, pal_full, 64, DMA);
     VDP_loadTileData(gfx_tiles, VT_BASE, GFX_TILE_COUNT, DMA);
     VDP_setBackgroundColor(0);
-    /* plane B: green backdrop behind the jungle bands (rows 0-13), so the
-     * canopy scallop can keep transparent gaps over the branch sprites */
-    VDP_fillTileMapRect(BG_B, A_BG(GT_SOL_GREEN), 0, 2, 64, 14);
-    /* score/timer rows: the canopy's dark green runs to the top of the
-     * screen (leftover PF=$ff in the leaves color) */
-    for (u8 r = 0; r < 4; r++)
-        for (u8 c = 0; c < 40; c++)
-            mapBuf[r][c] = A_BG(GT_SOL_LEAVES);
-    dirtyRows |= 0x0F;
+    /* plane B: green backdrop behind the transparent jungle cells */
+    VDP_fillTileMapRect(BG_B, A_BG(GT_SOL_GREEN), 0, 0, 64, 15);
 }
 
 void render_frame(void)
@@ -228,26 +212,27 @@ void render_frame(void)
     }
 
     u8 si = 0;
-    s16 harryTop = (s16)HARRY_Y0 + yPosHarry + patOfsHarry;
 
-    /* Harry */
-    VDP_setSpriteFull(si, HWX(MDX(xPosHarry + SPR_XOFS)), HWY(MDY(harryTop)),
-                      SPRITE_SIZE(2, 3),
-                      TILE_ATTR_FULL(PAL1, 0, 0, reflectHarry,
-                                     TILEA(harryFrameTile[patIdHarry])),
-                      si + 1);
-    si++;
+    /* Harry: low priority so the K6 band / no-ladder ceiling swallow him */
+    {
+        s16 top = anchor_top((s16)HARRY_Y0 + yPosHarry + patOfsHarry + HARRY_H - 1, 24);
+        VDP_setSpriteFull(si, HWX(MDX(xPosHarry + SPR_XOFS)), HWY(top),
+                          SPRITE_SIZE(2, 3),
+                          TILE_ATTR_FULL(PAL1, 0, 0, reflectHarry,
+                                         TILEA(harryFrameTile[patIdHarry])),
+                          si + 1);
+        si++;
+    }
 
-    /* ground object copies */
-    u16 objTile;
-    u8 haveObj = obj_frame_tile(&objTile);
-    s16 objY = OBJ_TOP + (logShift ? 1 : 0);
-    if (haveObj) {
+    /* ground object copies (priority bit: they ride above the water band) */
+    if (dispFrameId != OF_NONE) {
+        s16 top = anchor_top(OBJ_TOP + 15 + (logShift ? 1 : 0), 16);
         const u8 *offs = copyOffs[nusize1 < 7 ? nusize1 : 0];
         for (u8 i = 0; i < 3 && offs[i] != 0xFF; i++) {
             VDP_setSpriteFull(si, HWX(MDX((u8)(xPosObject + offs[i]) + SPR_XOFS)),
-                              HWY(MDY(objY)), SPRITE_SIZE(2, 2),
-                              TILE_ATTR_FULL(PAL2, 1, 0, 0, TILEA(objTile)),
+                              HWY(top), SPRITE_SIZE(2, 2),
+                              TILE_ATTR_FULL(PAL2, 1, 0, 0,
+                                             TILEA(objFrameTile[dispFrameId])),
                               si + 1);
             si++;
         }
@@ -255,16 +240,17 @@ void render_frame(void)
 
     /* underground: brick wall (ladder rooms) or scorpion */
     if (wallInScene) {
-        VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)), HWY(MDY(WALL_TOP)),
-                          SPRITE_SIZE(2, 2),
-                          TILE_ATTR_FULL(PAL2, 1, 0, 0, TILEA(GT_WALL)), si + 1);
-        si++;
-        VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)), HWY(MDY(WALL_TOP + 16)),
-                          SPRITE_SIZE(2, 2),
-                          TILE_ATTR_FULL(PAL2, 1, 0, 0, TILEA(GT_WALL)), si + 1);
-        si++;
+        s16 bot = yMapTab[WALL_TOP + 31];        /* floor-anchored */
+        for (u8 k = 0; k < 4; k++) {
+            VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)),
+                              HWY(bot - 16 * (4 - k) + 1), SPRITE_SIZE(2, 2),
+                              TILE_ATTR_FULL(PAL2, 1, 0, 0, TILEA(GT_WALL)),
+                              si + 1);
+            si++;
+        }
     } else {
-        VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)), HWY(MDY(SCORP_TOP)),
+        s16 top = anchor_top(SCORP_TOP + 15, 16);
+        VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)), HWY(top),
                           SPRITE_SIZE(2, 2),
                           TILE_ATTR_FULL(PAL2, 1, 0, reflectScorpion,
                                          TILEA((xPosScorpion & 1) ? GT_SCORP1
@@ -273,23 +259,24 @@ void render_frame(void)
         si++;
     }
 
-    /* branches (one per trunk, just above the canopy edge) */
+    /* branches at the canopy edge (behind the high-priority leaves) */
     for (u8 i = 0; i < trunkColCnt[treePat]; i++) {
         s16 bx = (s16)trunkCols[treePat][i] * 4 - 2;
-        VDP_setSpriteFull(si, HWX(MDX(bx)), HWY(MDY(LN_BRANCH)),
+        VDP_setSpriteFull(si, HWX(MDX(bx)), HWY(yMapTab[LN_BRANCH]),
                           SPRITE_SIZE(2, 2),
                           TILE_ATTR_FULL(PAL1, 0, 0, 0, TILEA(GT_BRANCH)),
                           si + 1);
         si++;
     }
 
-    /* liana: per-line phase-accumulator walk, plotted into dynamic tiles
-     * (the same walk runs in game.c to latch the grab collision) */
+    /* liana: the per-scanline accumulator walk, stretched through the y
+     * map (screen lines between consecutive logic lines repeat the x) */
     if (lianaOn) {
         memset(lianaBuf, 0, sizeof lianaBuf);
         u16 sum = 0;
         u8 lx = LIANA_ANCHOR;
         u8 bottomLine = (u8)(110 - lianaBottom);
+        s16 prevS = -1;
         u8 grp = 0xFF, baseX = 0;
         for (u8 line = LIANA_TOP; line <= bottomLine; line++) {
             sum += hmblAdd;
@@ -297,22 +284,26 @@ void render_frame(void)
                 sum &= 0xFF;
                 lx += lianaDirRight ? 1 : (u8)-1;
             }
-            u8 g = (u8)((line - LIANA_TOP) >> 3);
-            if (g >= 11)
-                break;
-            if (g != grp) {
-                grp = g;
-                baseX = lx;
-                VDP_setSpriteFull(si + g, HWX(MDX((s16)baseX - 8)),
-                                  HWY(MDY(LIANA_TOP + g * 8)),
-                                  SPRITE_SIZE(4, 1),
-                                  TILE_ATTR_FULL(PAL1, 0, 0, 0, VT_LIANA + g * 4),
-                                  si + g + 1);
+            s16 s = yMapTab[line];
+            for (s16 fs = (prevS < 0) ? s : prevS + 1; fs <= s; fs++) {
+                u8 g = (u8)(fs >> 3);
+                if (g >= LIANA_GROUPS)
+                    break;
+                if (g != grp) {
+                    grp = g;
+                    baseX = lx;
+                    VDP_setSpriteFull(si + g, HWX(MDX((s16)baseX - 8)),
+                                      HWY(g * 8), SPRITE_SIZE(4, 1),
+                                      TILE_ATTR_FULL(PAL1, 0, 0, 0,
+                                                     VT_LIANA + g * 4),
+                                      si + g + 1);
+                }
+                plot_liana_px(g, (u8)(fs & 7), ((s16)lx - baseX + 8) * 2);
             }
-            plot_liana_px(g, (u8)(line & 7), ((s16)lx - baseX + 8) * 2);
+            prevS = s;
         }
         si += grp + 1;
-        VDP_loadTileData(lianaBuf, VT_LIANA, 44, DMA_QUEUE);
+        VDP_loadTileData(lianaBuf, VT_LIANA, LIANA_GROUPS * 4, DMA_QUEUE);
     }
 
     /* terminate the sprite link list and push the table */
@@ -322,8 +313,8 @@ void render_frame(void)
     VDP_updateSprites(si, DMA_QUEUE);
 
     /* flush dirty plane rows */
-    for (u8 r = 0; r < 24; r++)
+    for (u8 r = 0; r < 28; r++)
         if (dirtyRows & ((u32)1 << r))
-            VDP_setTileMapDataRow(BG_A, mapBuf[r], r + 2, 0, 64, DMA_QUEUE);
+            VDP_setTileMapDataRow(BG_A, mapBuf[r], r, 0, 64, DMA_QUEUE);
     dirtyRows = 0;
 }

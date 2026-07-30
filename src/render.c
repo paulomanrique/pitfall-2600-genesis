@@ -111,11 +111,14 @@ static void update_pit_rows(void)
         mapBuf[16][c] = t16;
         mapBuf[17][c] = t17;
     }
-    if (ladderFlag)
-        for (u8 r = 16; r < 21; r++) {  /* stops above the cave floor strip */
+    if (ladderFlag) {
+        for (u8 r = 16; r < 21; r++) {
             mapBuf[r][19] = A_BG(GT_LADDER_L);   /* rungs at 2600 78-81 */
             mapBuf[r][20] = A_BG(GT_LADDER_R);
         }
+        mapBuf[21][19] = A_BG(GT_LADDER_LF);     /* down to the cave floor */
+        mapBuf[21][20] = A_BG(GT_LADDER_RF);
+    }
     dirtyRows |= 0x3C000;               /* rows 14..17 */
 }
 
@@ -123,10 +126,16 @@ static void update_pit_rows(void)
 
 static void rebuild_room(void)
 {
-    /* rows 4-6: solid canopy; row 7: scallop edge (both above sprites) */
+    /* rows 4-6: solid canopy; row 7: scallop edge (both above sprites);
+     * trunk columns use the wood-backed scallop so the tree stays brown
+     * up to the leaves, as the original's playfield priority does */
     for (u8 c = 0; c < 40; c++) {
         mapBuf[4][c] = mapBuf[5][c] = mapBuf[6][c] = A_BG_HI(GT_SOL_LEAVES);
         mapBuf[7][c] = A_BG_HI(GT_SCALLOP + leafMask[treePat][c]);
+    }
+    for (u8 i = 0; i < trunkColCnt[treePat]; i++) {
+        u8 c = trunkCols[treePat][i];
+        mapBuf[7][c] = A_BG_HI(GT_SCALLOP_WOOD + leafMask[treePat][c]);
     }
     /* rows 8-13: jungle air (transparent -> plane B green) + tree trunks */
     for (u8 r = 8; r < 14; r++)
@@ -135,18 +144,21 @@ static void rebuild_room(void)
     for (u8 i = 0; i < trunkColCnt[treePat]; i++)
         for (u8 r = 8; r < 14; r++)
             mapBuf[r][trunkCols[treePat][i]] = A_BG(GT_SOL_WOOD);
-    /* rows 18-21: cave; the cave floor strip shows at the bottom */
+    /* rows 18-21: cave. The floor strip is the copyright-setup lines'
+     * solid playfield: it starts 2 lines BELOW Harry's underground feet
+     * (kernel-relative 109..115), i.e. content 175-181 */
     for (u8 r = 18; r < 22; r++)
         for (u8 c = 0; c < 40; c++)
             mapBuf[r][c] = A_BG(GT_SOL_BLACK);
-    for (u8 c = 0; c < 40; c++)
-        mapBuf[21][c] = A_BG(GT_SPLIT_DIRT_BLACK_BOT + 3);  /* 4 dirt lines */
-    /* rows 22-23: copyright strip (dynamic tiles at fixed cells) */
-    for (u8 c = 0; c < 40; c++)
-        mapBuf[22][c] = mapBuf[23][c] = A_BG(GT_SOL_BLACK);
+    for (u8 c = 0; c < 40; c++) {
+        mapBuf[21][c] = A_BG(GT_SPLIT_DIRT_BLACK_BOT + 6);  /* last line dirt */
+        mapBuf[22][c] = A_BG(GT_SPLIT_DIRT_BLACK_TOP + 5);  /* 6 dirt + 2 black */
+        mapBuf[23][c] = A_BG(GT_SOL_BLACK);
+    }
+    /* row 23: copyright strip (dynamic tiles at fixed cells) */
     for (u8 k = 0; k < 6; k++) {
-        mapBuf[22][4 + k * 2]     = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 0));
-        mapBuf[22][4 + k * 2 + 1] = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 1));
+        mapBuf[23][4 + k * 2]     = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 0));
+        mapBuf[23][4 + k * 2 + 1] = TILE_ATTR_FULL(PAL0, 0, 0, 0, vtCr(k, 1));
     }
     dirtyRows |= 0xFC3FF0;          /* rows 4..13 and 18..23 */
     lastPf2[0] ^= 0xFF;             /* force pit-row refresh */

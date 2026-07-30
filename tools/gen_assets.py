@@ -366,6 +366,16 @@ def main():
             px += [[c] * 8, [c] * 8]
         tiles.add_tile(px)
     defines["GT_SCALLOP"] = first   # + column mask 0..15
+    # trunk-column variant: the gaps show the tree wood behind the leaves
+    # (the original's playfield priority keeps trunks brown up to the canopy)
+    first = tiles.count
+    for mask in range(16):
+        px = []
+        for r in range(4):
+            c = BG["leaves"] if (mask >> r) & 1 else BG["wood"]
+            px += [[c] * 8, [c] * 8]
+        tiles.add_tile(px)
+    defines["GT_SCALLOP_WOOD"] = first
 
     # ---- vertical split tiles for the ground/pit/ceiling bands
     # order: pairs x direction x k(1..7)
@@ -386,18 +396,20 @@ def main():
     # 2600 x 78-81 (cycle-derived from ContKernel: RESBL ends cycle 45 ->
     # clock 135-68+4 = 71, then HMBL $90 moves it right 7; 4 clocks wide),
     # i.e. MD px 156-163: right half of tile col 19 + left half of col 20.
-    def ladder_tile(left_half):
+    def ladder_tile(left_half, floor):
         px = []
         for y in range(8):
             on = y in (0, 1, 4, 5)
-            row = [BG["black"]] * 8
+            row = [BG["dirt"] if (floor and y == 7) else BG["black"]] * 8
             if on:
                 for i in range(4):
                     row[i if left_half else 4 + i] = BG["brown"]
             px.append(row)
         return tiles.add_tile(px)
-    defines["GT_LADDER_L"] = ladder_tile(False)   # rungs in the right half
-    defines["GT_LADDER_R"] = ladder_tile(True)    # rungs in the left half
+    defines["GT_LADDER_L"] = ladder_tile(False, False)  # rungs right half
+    defines["GT_LADDER_R"] = ladder_tile(True, False)   # rungs left half
+    defines["GT_LADDER_LF"] = ladder_tile(False, True)  # + cave floor line
+    defines["GT_LADDER_RF"] = ladder_tile(True, True)
 
     # ---- HUD digits (16x16, text on green) + colon + space + lives bars
     digit_names = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven",

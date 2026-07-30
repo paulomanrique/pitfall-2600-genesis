@@ -514,9 +514,12 @@ static void process_harry(void)
         if (y == 31) {
             x = 3;
         } else if (y != UNDER_GROUND && y != JUNGLE_GROUND) {
-            if (y < JUNGLE_GROUND)
-                x = ID_KNEEING;            /* airborne pose */
-            else if (y < 60 && climbPos == 0)
+            /* asm loads ID_KNEEING before branching: the airborne
+             * legs-apart pose applies both above ground (y<32) and on
+             * underground jumps (y>=60); only the hole-fall range 33..59
+             * shows the standing shape */
+            x = ID_KNEEING;
+            if (y > JUNGLE_GROUND && y < 60 && climbPos == 0)
                 x = ID_STANDING;
         }
         if (atLiana)  x = ID_SWINGING;

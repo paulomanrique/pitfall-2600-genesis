@@ -100,6 +100,14 @@ static void update_pit_rows(void)
          * Harry sprite so he sinks "into" water/pits; object sprites carry
          * the sprite priority bit and stay above it */
         mapBuf[15][c] = t15 | TILE_ATTR_PRIORITY_MASK;
+        /* underground ceiling: ContKernel sets playfield priority ON in
+         * no-ladder scenes (CTRLPF %100101), so the sinking Harry vanishes
+         * behind it; ladder scenes run with priority OFF and show him
+         * falling through the hole */
+        if (!ladderFlag) {
+            t16 |= TILE_ATTR_PRIORITY_MASK;
+            t17 |= TILE_ATTR_PRIORITY_MASK;
+        }
         mapBuf[16][c] = t16;
         mapBuf[17][c] = t17;
     }

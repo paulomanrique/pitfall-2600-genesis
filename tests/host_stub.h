@@ -34,6 +34,8 @@ extern u16 hostPad;
 #define PSG_setEnvelope(c, v) ((void)0)
 #define PSG_setNoise(t, f)    ((void)0)
 #define PSG_NOISE_TYPE_PERIODIC 0
+#define PSG_NOISE_TYPE_WHITE    1
+#define PSG_NOISE_FREQ_CLOCK8   2
 #define PSG_NOISE_FREQ_TONE3    3
 #define PSG_ENVELOPE_MIN        15
 

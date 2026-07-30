@@ -32,39 +32,37 @@ void sound_frame(void)
         playing = 1;
     }
 
-    static u8 mode;
-    u8 want = SND_OFF;
-    u16 tone = 0;
+    /* melody: square tone on channel 2 (all notes octave-folded in range) */
+    static u8 wasPlaying;
     if (playing) {
-        tone = tia2psgTone[note & 0x1F];
-        want = tone ? SND_TONE : SND_NOISE;
-    }
-    if (want == SND_TONE) {
-        PSG_setTone(2, tone);
-        if (mode != SND_TONE) {
-            PSG_setEnvelope(3, PSG_ENVELOPE_MIN);
+        PSG_setTone(2, tia2psgTone[note & 0x1F]);
+        if (!wasPlaying)
             PSG_setEnvelope(2, VOL_MELODY);
-        }
-    } else if (want == SND_NOISE) {
-        PSG_setTone(2, tia2psg[note & 0x1F]);
-        if (mode != SND_NOISE) {
-            /* write the noise control only on mode edges: rewriting it
-             * resets the noise shift register and buzzes at 60 Hz */
-            PSG_setEnvelope(2, PSG_ENVELOPE_MIN);
-            PSG_setNoise(PSG_NOISE_TYPE_PERIODIC, PSG_NOISE_FREQ_TONE3);
-            PSG_setEnvelope(3, VOL_MELODY);
-        }
-    } else if (mode != SND_OFF) {
+    } else if (wasPlaying) {
         PSG_setEnvelope(2, PSG_ENVELOPE_MIN);
-        PSG_setEnvelope(3, PSG_ENVELOPE_MIN);
     }
-    mode = want;
+    wasPlaying = playing;
 
-    if (tickNoise) {
-        tickNoise = 0;
-        PSG_setTone(1, 61);               /* ~120 Hz rattle, one frame */
-        PSG_setEnvelope(1, VOL_TICK);
-    } else {
-        PSG_setEnvelope(1, PSG_ENVELOPE_MIN);
+    /* 1-frame contact ticks, retriggered while contact lasts:
+     *  1 = log graze: TIA AUDC1=7 is a 5-bit poly clocked at ~1.8 kHz
+     *      (dark rattle) -> SN white noise at the fixed /2048 clock (1748 Hz)
+     *  2 = wall thump: TIA AUDC1=1 buzz at clock/15 ~ 123 Hz -> low square */
+    static u8 t1on, t3on;
+    if (tickNoise == 1) {
+        PSG_setNoise(PSG_NOISE_TYPE_WHITE, PSG_NOISE_FREQ_CLOCK8);
+        PSG_setEnvelope(3, VOL_TICK);
+        t3on = 1;
+    } else if (t3on) {
+        PSG_setEnvelope(3, PSG_ENVELOPE_MIN);
+        t3on = 0;
     }
+    if (tickNoise == 2) {
+        PSG_setTone(1, 909);
+        PSG_setEnvelope(1, VOL_TICK);
+        t1on = 1;
+    } else if (t1on) {
+        PSG_setEnvelope(1, PSG_ENVELOPE_MIN);
+        t1on = 0;
+    }
+    tickNoise = 0;
 }

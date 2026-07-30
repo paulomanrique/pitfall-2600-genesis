@@ -338,7 +338,7 @@ static void process_harry(void)
             killed_harry();                 /* scorpion */
             return;
         }
-        tickNoise = 1;                      /* wall thump */
+        tickNoise = 2;                      /* wall thump (TIA AUDC1=1) */
         u8 x = xPosHarry;
         u8 fromLeft;
         if (x >= 140)      fromLeft = 0;

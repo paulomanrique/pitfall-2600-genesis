@@ -130,44 +130,67 @@ static u8 box_hit(s16 ax0, s16 ax1, s16 ay0, s16 ay1,
     return ax0 <= bx1 && bx0 <= ax1 && ay0 <= by1 && by0 <= ay1;
 }
 
+/* TIA-style pixel collision: AND the actual sprite pattern rows, line by
+ * line (patterns are stored bottom-up, bit7 = leftmost pixel) */
+static u8 pat_hit(const u8 *hp, s16 hTop, s16 hx,
+                  const u8 *op, u8 oh, s16 oTop, s16 ox)
+{
+    s16 dx = ox - hx;
+    if (dx <= -8 || dx >= 8)
+        return 0;
+    for (u8 r = 0; r < HARRY_H; r++) {
+        u8 hb = hp[r];
+        if (!hb)
+            continue;
+        s16 line = hTop + (HARRY_H - 1) - r;
+        s16 q = oTop + oh - 1 - line;
+        if (q < 0 || q >= oh)
+            continue;
+        u8 ob = op[q];
+        if (!ob)
+            continue;
+        u16 A = (u16)hb << 4;
+        u16 B = (dx >= 0) ? (((u16)ob << 4) >> dx) : (((u16)ob << 4) << -dx);
+        if (A & B)
+            return 1;
+    }
+    return 0;
+}
+
 static void latch_collisions(void)
 {
-    /* pixel-tight boxes derived from the sprite patterns themselves (the
-     * 2600 collides per pixel): e.g. Harry's airborne pose has 5 blank
-     * bottom rows and the rolling log tapers at the top -- this is what
-     * makes jumping over obstacles possible, exactly as in the original */
+    /* per-pixel like the TIA: e.g. Harry's airborne pose has 5 blank bottom
+     * rows and the rolling log tapers at the top -- this is what makes
+     * jumping over obstacles possible, exactly as in the original */
     s16 harryTop = (s16)HARRY_Y0 + yPosHarry + patOfsHarry;
-    const u8 *hb = harryBoxTab[patIdHarry];
-    s16 hx0, hx1;
-    if (reflectHarry) { hx0 = xPosHarry + 7 - hb[1]; hx1 = xPosHarry + 7 - hb[0]; }
-    else              { hx0 = xPosHarry + hb[0];     hx1 = xPosHarry + hb[1]; }
-    s16 hy0 = harryTop + hb[2], hy1 = harryTop + hb[3];
+    const u8 *hp = reflectHarry ? harryPatR[patIdHarry] : harryPat[patIdHarry];
 
     cxHarryObj = 0;
     if (dispFrameId != OF_NONE) {
-        const u8 *ob = objBoxTab[dispFrameId];
         s16 objY = OBJ_TOP + (logShift ? 1 : 0);
         const u8 *offs = copyOffsL[nusize1 < 7 ? nusize1 : 0];
         for (u8 i = 0; i < 3 && offs[i] != 0xFF; i++) {
             s16 ox = (u8)(xPosObject + offs[i]);
-            if (box_hit(hx0, hx1, hy0, hy1, ox + ob[0], ox + ob[1],
-                        objY + ob[2], objY + ob[3]))
+            if (pat_hit(hp, harryTop, xPosHarry,
+                        objPat[dispFrameId], 16, objY, ox))
                 cxHarryObj = 1;
         }
     }
     if (wallInScene) {
-        const u8 *wb = objBoxTab[OF_WALL];    /* pattern drawn twice stacked */
-        if (box_hit(hx0, hx1, hy0, hy1,
+        const u8 *wb = objBoxTab[OF_WALL];    /* solid column, box is exact */
+        s16 hb0 = 0, hb1 = 0;
+        for (u8 r = 0; r < HARRY_H; r++)
+            if (hp[r]) { hb0 = harryTop + HARRY_H - 1 - r; if (!hb1) hb1 = hb0; }
+        /* hb0 = topmost drawn line, hb1 = bottom drawn line */
+        if (box_hit(xPosHarry, xPosHarry + 7, hb0, hb1,
                     xPosScorpion + wb[0], xPosScorpion + wb[1],
                     WALL_TOP + wb[2], WALL_TOP + 16 + wb[3]))
             cxHarryObj = 1;
     } else {
-        const u8 *sb = objBoxTab[OF_SCORP0 + (xPosScorpion & 1)];
-        s16 sx0, sx1;
-        if (reflectScorpion) { sx0 = xPosScorpion + 7 - sb[1]; sx1 = xPosScorpion + 7 - sb[0]; }
-        else                 { sx0 = xPosScorpion + sb[0];     sx1 = xPosScorpion + sb[1]; }
-        if (box_hit(hx0, hx1, hy0, hy1, sx0, sx1,
-                    SCORP_TOP + sb[2], SCORP_TOP + sb[3]))
+        u8 sf = OF_SCORP0 + (xPosScorpion & 1);
+        if (pat_hit(hp, harryTop, xPosHarry,
+                    reflectScorpion ? objPatR[sf] : objPat[sf], 16,
+                    SCORP_TOP, xPosScorpion))
             cxHarryObj = 1;
     }
 
@@ -184,8 +207,12 @@ static void latch_collisions(void)
                 sum &= 0xFF;
                 lx += lianaDirRight ? 1 : (u8)-1;
             }
-            if (line >= hy0 && line <= hy1 && lx >= hx0 && lx <= hx1)
-                hitLianaFlag = 1;
+            if (line >= harryTop && line < harryTop + HARRY_H) {
+                u8 r = (u8)(harryTop + HARRY_H - 1 - line);
+                s16 p = (s16)lx - xPosHarry;
+                if (p >= 0 && p <= 7 && ((hp[r] >> (7 - p)) & 1))
+                    hitLianaFlag = 1;
+            }
         }
     }
 }

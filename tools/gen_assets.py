@@ -310,11 +310,13 @@ def main():
 
     # ---- Harry frames (22 rows; Harry8 overlaps BranchTab for row 21)
     harry_boxes = []
+    harry_pats = []
     for i in range(9):
         col = climbCol if i >= 7 else runCol
         data = g(f"Harry{i}", 22)
         defines[f"GT_HARRY{i}"] = sprite_tiles(tiles, data, col, PAL1, 3)
         harry_boxes.append(tight_box(data))
+        harry_pats.append(data)
 
     # ---- ground/underground object frames (16 rows each)
     obj_frames = [
@@ -331,11 +333,13 @@ def main():
     ]
     obj_tiles = []
     obj_boxes = []
+    obj_pats = []
     for name, pat, colname in obj_frames:
         data = g(pat, 16)
         defines[name] = sprite_tiles(tiles, data, objCols[colname], PAL2, 2)
         obj_tiles.append(defines[name])
         obj_boxes.append(tight_box(data))
+        obj_pats.append(data)
 
     # ---- branches (drawn as sprite behind the canopy edge)
     # kernel draws BranchTab[8..1] top->bottom (strips joining into the fork),
@@ -457,7 +461,9 @@ def main():
     tia2psgTone = []
     for f in range(32):
         n = round(53.43 * (f + 1))
-        tia2psgTone.append(min(n, 1023) if n <= 1085 else 0)
+        while n > 1023:
+            n >>= 1          # octave-fold low notes into PSG range
+        tia2psgTone.append(n)
 
     # ------------------------------------------------------------- emit
     OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -501,6 +507,10 @@ extern const u16 harryFrameTile[9];
 extern const u16 objFrameTile[17];
 extern const u8  objBoxTab[17][4];
 extern const u8  harryBoxTab[9][4];
+extern const u8  harryPat[9][22];
+extern const u8  harryPatR[9][22];
+extern const u8  objPat[17][16];
+extern const u8  objPatR[17][16];
 #endif
 """)
 
@@ -555,6 +565,17 @@ extern const u8  harryBoxTab[9][4];
         for b in harry_boxes:
             c.write("  { %d, %d, %d, %d },\n" % b)
         c.write("};\n")
+        # raw patterns (and mirrored copies) for TIA-style pixel collision
+        rev = [int(f"{b:08b}"[::-1], 2) for b in range(256)]
+        def pat_table(cname, pats, h):
+            c.write(f"const u8 {cname}[{len(pats)}][{h}] = {{\n")
+            for p in pats:
+                c.write("  { " + ", ".join(str(b) for b in p) + " },\n")
+            c.write("};\n")
+        pat_table("harryPat", harry_pats, 22)
+        pat_table("harryPatR", [[rev[b] for b in p] for p in harry_pats], 22)
+        pat_table("objPat", obj_pats, 16)
+        pat_table("objPatR", [[rev[b] for b in p] for p in obj_pats], 16)
 
     print(f"gen_assets: {tiles.count} tiles, {len(asm.stream)} data bytes parsed -> src/gen/")
 

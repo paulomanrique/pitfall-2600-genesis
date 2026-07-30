@@ -95,7 +95,11 @@ static void update_pit_rows(void)
                 t16 = t17 = A_BG(GT_SOL_BLACK);
         }
         mapBuf[14][c] = t14;
-        mapBuf[15][c] = t15;
+        /* lower pit band = the original's kernel stripe 6, which draws
+         * objects but NOT Harry: high priority hides the (low-priority)
+         * Harry sprite so he sinks "into" water/pits; object sprites carry
+         * the sprite priority bit and stay above it */
+        mapBuf[15][c] = t15 | TILE_ATTR_PRIORITY_MASK;
         mapBuf[16][c] = t16;
         mapBuf[17][c] = t17;
     }
@@ -222,7 +226,7 @@ void render_frame(void)
         for (u8 i = 0; i < 3 && offs[i] != 0xFF; i++) {
             VDP_setSpriteFull(si, HWX(MDX((u8)(xPosObject + offs[i]) + SPR_XOFS)),
                               HWY(MDY(objY)), SPRITE_SIZE(2, 2),
-                              TILE_ATTR_FULL(PAL2, 0, 0, 0, TILEA(objTile)),
+                              TILE_ATTR_FULL(PAL2, 1, 0, 0, TILEA(objTile)),
                               si + 1);
             si++;
         }
@@ -232,16 +236,16 @@ void render_frame(void)
     if (wallInScene) {
         VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)), HWY(MDY(WALL_TOP)),
                           SPRITE_SIZE(2, 2),
-                          TILE_ATTR_FULL(PAL2, 0, 0, 0, TILEA(GT_WALL)), si + 1);
+                          TILE_ATTR_FULL(PAL2, 1, 0, 0, TILEA(GT_WALL)), si + 1);
         si++;
         VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)), HWY(MDY(WALL_TOP + 16)),
                           SPRITE_SIZE(2, 2),
-                          TILE_ATTR_FULL(PAL2, 0, 0, 0, TILEA(GT_WALL)), si + 1);
+                          TILE_ATTR_FULL(PAL2, 1, 0, 0, TILEA(GT_WALL)), si + 1);
         si++;
     } else {
         VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)), HWY(MDY(SCORP_TOP)),
                           SPRITE_SIZE(2, 2),
-                          TILE_ATTR_FULL(PAL2, 0, 0, reflectScorpion,
+                          TILE_ATTR_FULL(PAL2, 1, 0, reflectScorpion,
                                          TILEA((xPosScorpion & 1) ? GT_SCORP1
                                                                   : GT_SCORP0)),
                           si + 1);

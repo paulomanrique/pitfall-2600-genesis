@@ -28,8 +28,20 @@
 #define A_BG(t)      TILE_ATTR_FULL(PAL0, 0, 0, 0, TILEA(t))
 #define A_BG_HI(t)   TILE_ATTR_FULL(PAL0, 1, 0, 0, TILEA(t))
 
-/* PAL1 color index used for the liana rope (BROWN-2, see gen_assets PAL1) */
-#define LIANA_COLOR  5
+/* PAL1 color index used for the liana rope (generated: the asm palette's
+ * BROWN-2 slot, or the closest brown of the remaster Harry palette) */
+#define LIANA_COLOR  LIANA_PAL_IDX
+
+/* Harry sprite geometry: 24x32 PNG art (remaster) or 16x24 asm patterns */
+#if HARRY_PNG
+#define HARRY_SPR_SIZE  SPRITE_SIZE(3, 4)
+#define HARRY_SPR_H     32
+#define HARRY_SPR_XPIX  (-4)   /* center 24px art on the 16px logic footprint */
+#else
+#define HARRY_SPR_SIZE  SPRITE_SIZE(2, 3)
+#define HARRY_SPR_H     24
+#define HARRY_SPR_XPIX  0
+#endif
 
 #define LIANA_GROUPS 15
 
@@ -215,9 +227,10 @@ void render_frame(void)
 
     /* Harry: low priority so the K6 band / no-ladder ceiling swallow him */
     {
-        s16 top = anchor_top((s16)HARRY_Y0 + yPosHarry + patOfsHarry + HARRY_H - 1, 24);
-        VDP_setSpriteFull(si, HWX(MDX(xPosHarry + SPR_XOFS)), HWY(top),
-                          SPRITE_SIZE(2, 3),
+        s16 top = anchor_top((s16)HARRY_Y0 + yPosHarry + patOfsHarry + HARRY_H - 1,
+                             HARRY_SPR_H);
+        VDP_setSpriteFull(si, HWX(MDX(xPosHarry + SPR_XOFS) + HARRY_SPR_XPIX),
+                          HWY(top), HARRY_SPR_SIZE,
                           TILE_ATTR_FULL(PAL1, 0, 0, reflectHarry,
                                          TILEA(harryFrameTile[patIdHarry])),
                           si + 1);

@@ -7,3 +7,4 @@ tests/out/
 *.bin
 *.lst
 __pycache__/
+ma-analysis/

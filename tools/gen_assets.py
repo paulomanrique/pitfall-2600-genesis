@@ -308,15 +308,68 @@ def main():
         "GoldBarColor": goldCol, "SilverBarColor": g("SilverBarColor", 16),
     }
 
-    # ---- Harry frames (22 rows; Harry8 overlaps BranchTab for row 21)
+    # ---- Harry frames. Remaster: if remaster/harry/pose*.png exist (the
+    # original 24x32 art set), build Harry from PNGs with PAL1 taken from
+    # their shared palette; otherwise the faithful path renders the asm
+    # patterns. Collision masks ALWAYS come from the asm patterns so
+    # gameplay is identical either way.
     harry_boxes = []
     harry_pats = []
+    png_poses = sorted((REPO / "remaster" / "harry").glob("pose*.png"))
+    harry_png_mode = len(png_poses) == 9
     for i in range(9):
         col = climbCol if i >= 7 else runCol
         data = g(f"Harry{i}", 22)
-        defines[f"GT_HARRY{i}"] = sprite_tiles(tiles, data, col, PAL1, 3)
         harry_boxes.append(tight_box(data))
         harry_pats.append(data)
+        if not harry_png_mode:
+            defines[f"GT_HARRY{i}"] = sprite_tiles(tiles, data, col, PAL1, 3)
+    pal1_words = None
+    liana_idx = 5
+    if harry_png_mode:
+        from PIL import Image
+        cols9 = []
+        imgs = []
+        for p in png_poses:
+            im = Image.open(p).convert("RGBA")
+            assert im.size == (24, 32), f"{p.name}: not 24x32"
+            imgs.append(im)
+            for px_ in im.getdata():
+                if px_[3] >= 128:
+                    c9 = (round(px_[0]/255*7), round(px_[1]/255*7), round(px_[2]/255*7))
+                    if c9 not in cols9:
+                        cols9.append(c9)
+        # liana/branch wood: reuse the closest brown, else append one
+        def dist(a, b): return sum((x-y)*(x-y) for x, y in zip(a, b))
+        wood9 = (2, 1, 0)
+        best = min(range(len(cols9)), key=lambda i2: dist(cols9[i2], wood9))
+        if dist(cols9[best], wood9) > 3 and len(cols9) < 15:
+            cols9.append(wood9)
+            best = len(cols9) - 1
+        assert len(cols9) <= 15, f"harry png palette has {len(cols9)} colors"
+        liana_idx = best + 1
+        pal1_words = [0] + [((b << 9) | (g_ << 5) | (r << 1))
+                            for r, g_, b in cols9]
+        for i, im in enumerate(imgs):
+            data_px = list(im.getdata())
+            first = tiles.count
+            for colt in range(3):                 # column-major 3x4 tiles
+                for rowt in range(4):
+                    px = []
+                    for y in range(8):
+                        row = []
+                        for x in range(8):
+                            c = data_px[(rowt*8 + y)*24 + colt*8 + x]
+                            if c[3] < 128:
+                                row.append(0)
+                            else:
+                                c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
+                                row.append(cols9.index(c9) + 1)
+                        px.append(row)
+                    tiles.add_tile(px)
+            defines[f"GT_HARRY{i}"] = first
+    defines["HARRY_PNG"] = 1 if harry_png_mode else 0
+    defines["LIANA_PAL_IDX"] = liana_idx
 
     # ---- ground/underground object frames (16 rows each)
     obj_frames = [
@@ -346,7 +399,14 @@ def main():
     # so rows [1..8] are already bottom-up
     branch = g("BranchTab", 9)
     wood = asm.eval("BROWN") - 2
-    defines["GT_BRANCH"] = sprite_tiles(tiles, branch[1:9], bytes([wood]) * 8, PAL1, 2)
+    if harry_png_mode:
+        branch_pal = [None] * 16
+        branch_pal[liana_idx] = wood        # route pal_index to the PNG brown
+        defines["GT_BRANCH"] = sprite_tiles(tiles, branch[1:9], bytes([wood]) * 8,
+                                            branch_pal, 2)
+    else:
+        defines["GT_BRANCH"] = sprite_tiles(tiles, branch[1:9], bytes([wood]) * 8,
+                                            PAL1, 2)
 
     # ---- solid background tiles
     for name, idx in [("GT_SOL_GREEN", BG["green"]), ("GT_SOL_LEAVES", BG["leaves"]),
@@ -576,6 +636,9 @@ extern const u8  objPatR[17][16];
         for base, p in [(0, PAL0), (16, PAL1), (32, PAL2), (48, PAL3)]:
             for i, tia in enumerate(p):
                 pal[base + i] = vdp_color(tia)
+        if pal1_words:                       # remaster: PAL1 from the PNG set
+            for i, w in enumerate(pal1_words):
+                pal[16 + i] = w
         c.write("const u16 pal_full[64] = { " + ", ".join(f"0x{v:04x}" for v in pal) + " };\n\n")
         c.write(c_bytes("jumpTab", jumpTab, "s8").replace("const s8", "const s8 "))
         c.write(c_bytes("holeBoundsTab", holeB))

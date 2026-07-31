@@ -32,9 +32,11 @@ static void put_glyph(u8 slot, u8 row0, u16 tileBase)
 /* font glyph: 8x16 = one column over two rows; d = 0..9, 10=':', 11=' ' */
 static void put_font(u8 col, u8 row0, u8 d)
 {
-    render_set_cell(row0,     col, TILE_ATTR_FULL(PAL0, 1, 0, 0,
+    /* font tiles live on PAL3 (the props palette): the measured background
+     * palette has no white/grey ink colors */
+    render_set_cell(row0,     col, TILE_ATTR_FULL(PAL3, 1, 0, 0,
                                    TILE_USER_INDEX + GT_FONT + d * 2));
-    render_set_cell(row0 + 1, col, TILE_ATTR_FULL(PAL0, 1, 0, 0,
+    render_set_cell(row0 + 1, col, TILE_ATTR_FULL(PAL3, 1, 0, 0,
                                    TILE_USER_INDEX + GT_FONT + d * 2 + 1));
 }
 

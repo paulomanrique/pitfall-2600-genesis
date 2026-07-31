@@ -507,7 +507,7 @@ def main():
     # ---- remaster background skin: textures from remaster/bgskin/ replace
     # the flat band tiles (render switches on the BGSKIN define). The skin
     # palette REPLACES PAL0; digit glyphs are baked accordingly below.
-    BGSKIN_FILES = ["bg_forest", "canopy_fill", "trunk", "dirt_top",
+    BGSKIN_FILES = ["canopy_fill", "trunk", "dirt_top",
                     "dirt_strata", "water", "ceiling", "cave_fill",
                     "cave_floor", "ladder"]
     bg_dir = REPO / "remaster" / "bgskin"
@@ -516,8 +516,11 @@ def main():
     pal0_words = None
     if bgskin_mode:
         from PIL import Image as _Im
-        SKIN9 = [(0,0,0),(0,1,0),(1,2,1),(2,3,2),(2,4,2),(3,4,0),(2,1,0),
-                 (3,2,0),(4,3,0),(4,4,1),(5,5,1),(1,2,3),(1,3,4),(3,3,3),(7,7,7)]
+        # 15 colors MEASURED from the reference mockup (sampled per region:
+        # cave, soil, grass crust, canopy, distant forest, water)
+        SKIN9 = [(0,0,0),(1,0,0),(2,1,0),(1,1,0),(3,2,0),(4,3,0),(5,4,1),
+                 (4,4,1),(0,1,0),(1,2,0),(2,3,0),(1,2,1),(2,3,2),(1,2,3),
+                 (1,3,4)]
         pal0_words = [0] + [((b << 9) | (g_ << 5) | (r << 1)) for r, g_, b in SKIN9]
         tex = {}
         for f in BGSKIN_FILES:
@@ -537,15 +540,7 @@ def main():
             return tiles.add_tile([[tpx(name, x0+x, y0+y) for x in range(8)]
                                    for y in range(8)])
 
-        # forest backdrop: 40x9 tiles (320x72) for plane B rows 6-14.
-        # Skipped when the parallax-v2 layers replace it (VRAM budget).
-        _p2_present = all((bg_dir / f"{f}.png").exists()
-                          for f in ("bg_mountains", "bg_treeline"))
-        defines["GT_FOREST"] = tiles.count
-        if not _p2_present:
-            for r in range(9):
-                for c in range(40):
-                    emit_region("bg_forest", c*8, r*8)
+        defines["GT_FOREST"] = tiles.count   # legacy slot, unused
         # canopy fill 4x4
         defines["GT_CANOPYT"] = tiles.count
         for r in range(4):
@@ -700,10 +695,22 @@ def main():
                             row.append(p3.index(c9) + 1)
                     px.append(row)
                 tiles.add_tile(px)
-        # HUD font: 12 glyphs of 8x16 -> 2 tiles each (top, bottom), PAL0
-        # indexes: black=1, grey=14, white=15 of the skin palette
+        # HUD font: 12 glyphs of 8x16 -> 2 tiles each (top, bottom). The
+        # measured skin palette has no white/grey, so the font rides PAL3
+        # (props) instead, appending the ink colors when there is room.
+        def p3_idx(c9):
+            if c9 in p3:
+                return p3.index(c9) + 1
+            if len(p3) < 15:
+                p3.append(c9)
+                pal3_words.append(((c9[2] << 9) | (c9[1] << 5) | (c9[0] << 1)))
+                return len(p3)
+            return 1 + min(range(len(p3)),
+                           key=lambda k: sum((a-b)**2 for a, b in zip(p3[k], c9)))
         (fw, fh), fd = load_rgba("font")
-        FONT_MAP = {(0,0,0): 1, (3,3,3): 14, (7,7,7): 15, (5,5,1): 11}
+        FONT_MAP = {(0,0,0): p3_idx((0,0,0)), (3,3,3): p3_idx((3,3,3)),
+                    (7,7,7): p3_idx((7,7,7)), (5,5,1): p3_idx((5,5,1))}
+        FONT_DEFAULT = FONT_MAP[(7,7,7)]
         defines["GT_FONT"] = tiles.count
         for gi in range(12):
             for half in range(2):
@@ -716,7 +723,7 @@ def main():
                             row.append(0)
                         else:
                             c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
-                            row.append(FONT_MAP.get(c9, 15))
+                            row.append(FONT_MAP.get(c9, FONT_DEFAULT))
                     px.append(row)
                 tiles.add_tile(px)
 
@@ -865,22 +872,7 @@ def main():
                     tiles.add_tile([[ppx(c*8+x, r*8+y) for x in range(8)]
                                     for y in range(8)])
 
-    # ---- parallax v1 fallback: ambient mist band (only without v2)
-    mist_mode = (bgskin_mode and not parallax2 and
-                 (REPO / "remaster" / "bgskin" / "bg_mist.png").exists())
-    defines["MIST"] = 1 if mist_mode else 0
-    if mist_mode:
-        from PIL import Image as _Im4
-        im = _Im4.open(REPO / "remaster" / "bgskin" / "bg_mist.png").convert("RGBA")
-        (mw, mh), md_ = im.size, list(im.getdata())
-        def mpx(x, y):
-            c = md_[(y % mh) * mw + (x % mw)]
-            c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
-            return SKIN9.index(c9) + 1 if c9 in SKIN9 else 4
-        defines["GT_MIST"] = tiles.count
-        for r in range(3):
-            for c in range(40):
-                tiles.add_tile([[mpx(c*8+x, r*8+y) for x in range(8)] for y in range(8)])
+    defines["MIST"] = 0
 
     hud_fg = 15 if bgskin_mode else BG["text"]   # white in the skin palette
     hud_bg = 2 if bgskin_mode else BG["leaves"]  # deep forest green

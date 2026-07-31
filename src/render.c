@@ -320,15 +320,23 @@ void render_init(void)
     bake_rope_segments();
     VDP_setBackgroundColor(0);
 #if BGSKIN
-    /* plane B: the misty-forest backdrop behind the transparent air band;
-     * above it (behind the canopy's scallop gaps) repeat its top row.
-     * With MIST, rows 9-11 hold the distant mist band as its own layer. */
+    /* plane B backdrop behind the transparent air band */
     {
         static u16 rowBuf[64];
         for (u8 r = 0; r < 15; r++) {
             u8 fr = (r < 6) ? 0 : (u8)(r - 6);
             for (u8 c = 0; c < 64; c++)
-#if MIST
+#if PARALLAX2
+                /* rows 0-5: dense canopy behind the scallop gaps;
+                 * rows 6-11: far mountains; rows 12-14: jungle treeline.
+                 * Both layers repeat every 32 cols (256px | 512px plane),
+                 * so any hscroll value is seam-free. */
+                rowBuf[c] = (r < 6)
+                    ? A_BG(GT_CANOPYT + (r & 3) * 4 + (c & 3))
+                    : (r < 12)
+                    ? A_BG(GT_MOUNT + (r - 6) * 32 + (c & 31))
+                    : A_BG(GT_TREEL + (r - 12) * 32 + (c & 31));
+#elif MIST
                 rowBuf[c] = (r >= 9 && r <= 11)
                     ? A_BG(GT_MIST + (r - 9) * 40 + (c % 40))
                     : A_BG(GT_FOREST + fr * 40 + (c % 40));
@@ -338,9 +346,9 @@ void render_init(void)
             VDP_setTileMapDataRow(BG_B, rowBuf, r, 0, 64, CPU);
         }
     }
-#if MIST
-    /* per-tile-row hscroll: plane A pinned at 0, plane B rows drift as two
-     * parallax layers (near forest vs distant mist) in render_frame */
+#if MIST || PARALLAX2
+    /* per-tile-row hscroll: plane A pinned at 0, plane B rows move as
+     * independent parallax layers in render_frame */
     VDP_setScrollingMode(HSCROLL_TILE, VSCROLL_PLANE);
     {
         static s16 zeros[28];
@@ -381,13 +389,22 @@ void render_frame(void)
         u16 visTile;
 #if HARRY_PNG
         static u8 lastX, runHold, landTimer, wasAir;
+        static u8 climbAnim, lastClimb;
         u8 vis;
         u8 air = (jumpIndex != 0) ||
                  (yPosHarry != JUNGLE_GROUND && yPosHarry != UNDER_GROUND &&
                   climbPos == 0 && atLiana == 0);
         if (xPosHarry != lastX) { lastX = xPosHarry; runHold = 6; }
         else if (runHold) runHold--;
-        if (climbPos)          vis = 17 + (climbPos & 3);
+        if (climbPos) {
+            /* advance one climb phase per actual movement step (works the
+             * same going up and down; holds the pose when idle) */
+            if (climbPos != lastClimb) {
+                climbAnim++;
+                lastClimb = climbPos;
+            }
+            vis = 17 + (climbAnim & 3);
+        }
         else if (atLiana)      vis = lianaDirRight ? 15 : 16;
         else if (patOfsHarry)  vis = 14;                  /* kneel */
         else if (air) {
@@ -431,6 +448,9 @@ void render_frame(void)
         }
 #endif
 #if OBJSKIN
+        if (dispFrameId == OF_LOG0 || dispFrameId == OF_LOG1)
+            /* 4-frame roll tied to the log's position (2px per frame) */
+            objTile = TILEA(GT_LOGV + (((xPosObject >> 1) & 3) * 4));
         if (dispFrameId == OF_CROCO0 || dispFrameId == OF_CROCO1) {
             /* croc art is wider than the 16px logic slot; center it
              * (jaw collision still uses the logic croc mask) */
@@ -559,16 +579,33 @@ void render_frame(void)
 #endif
     }
 
-#if MIST
-    /* ambient parallax: the near forest sways while the distant mist band
-     * counter-drifts more slowly. Bounded triangle drift keeps hscroll in
-     * (-33, 0] -- the B map's 320px pattern only extends to map col 63 */
+#if PARALLAX2
+    /* parallax follows Harry's walking (not ambient drift): accumulate his
+     * horizontal movement, far mountains at 1/8, treeline at 1/4. 65536 is
+     * divisible by 8*512 and 4*512, so the u16 phase wraps seamlessly. */
+    {
+        static u16 pxw;
+        static u8  lastXH;
+        static s16 hsB[15];
+        s16 d = (s16)xPosHarry - (s16)lastXH;
+        lastXH = xPosHarry;
+        if (d >= -4 && d <= 4)          /* ignore respawn/transition jumps */
+            pxw += (u16)(d * 2);
+        for (u8 r = 0; r < 15; r++)
+            hsB[r] = (r < 6) ? 0
+                   : (r < 12) ? -(s16)((pxw >> 3) & 511)
+                              : -(s16)((pxw >> 2) & 511);
+        VDP_setHorizontalScrollTile(BG_B, 0, hsB, 15, DMA_QUEUE);
+    }
+#elif MIST
+    /* ambient parallax fallback: bounded drift (320px pattern only covers
+     * map cols 0-63, so hscroll must stay in (-33, 0]) */
     {
         static u16 wt;
         static s16 hsB[15];
         wt++;
-        u16 pf = (u16)(wt >> 5) % 48;        /* forest: ~1.9 px/s, +-24px */
-        u16 pm = (u16)(wt >> 6) % 64;        /* mist:   ~0.9 px/s, +-32px */
+        u16 pf = (u16)(wt >> 5) % 48;
+        u16 pm = (u16)(wt >> 6) % 64;
         s16 hf = -(s16)((pf < 24) ? pf : 47 - pf);
         s16 hm = -(s16)((pm < 32) ? pm : 63 - pm);
         for (u8 r = 0; r < 15; r++)

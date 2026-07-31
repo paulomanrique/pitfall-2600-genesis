@@ -537,11 +537,15 @@ def main():
             return tiles.add_tile([[tpx(name, x0+x, y0+y) for x in range(8)]
                                    for y in range(8)])
 
-        # forest backdrop: 40x9 tiles (320x72) for plane B rows 6-14
+        # forest backdrop: 40x9 tiles (320x72) for plane B rows 6-14.
+        # Skipped when the parallax-v2 layers replace it (VRAM budget).
+        _p2_present = all((bg_dir / f"{f}.png").exists()
+                          for f in ("bg_mountains", "bg_treeline"))
         defines["GT_FOREST"] = tiles.count
-        for r in range(9):
-            for c in range(40):
-                emit_region("bg_forest", c*8, r*8)
+        if not _p2_present:
+            for r in range(9):
+                for c in range(40):
+                    emit_region("bg_forest", c*8, r*8)
         # canopy fill 4x4
         defines["GT_CANOPYT"] = tiles.count
         for r in range(4):
@@ -718,9 +722,9 @@ def main():
 
     # ---- objects pack: full creature/treasure reskin on a replaced PAL2,
     # plus the oil texture for tar/quicksand pools
-    OBJ_FILES = ["log0", "log1", "cobra0", "cobra1", "croc0", "croc1",
-                 "scorpion0", "scorpion1", "moneybag", "silverbar",
-                 "goldbar", "ring", "oil"]
+    OBJ_FILES = ["log0", "log1", "log2", "log3", "cobra0", "cobra1",
+                 "croc0", "croc1", "scorpion0", "scorpion1", "moneybag",
+                 "silverbar", "goldbar", "ring", "oil"]
     ob_dir = REPO / "remaster" / "objects"
     objskin_mode = (bgskin_mode and props_mode and
                     all((ob_dir / f"{f}.png").exists() for f in OBJ_FILES))
@@ -767,6 +771,10 @@ def main():
         skin_obj["croc0"] = obj_tiles_cm("croc0", croc_wt, 2)
         skin_obj["croc1"] = obj_tiles_cm("croc1", croc_wt, 2)
         defines["CROC_WT"] = croc_wt
+        # 4-frame rolling-log animation, contiguous for GT_LOGV + f*4
+        defines["GT_LOGV"] = tiles.count
+        for f in ("log0", "log1", "log2", "log3"):
+            obj_tiles_cm(f, 2, 2)
         # override objFrameTile entries (OF_* order). Fire and wall entries
         # are dummies: PROPS renders both from GT_FIREV/GT_WALLV instead.
         obj_tiles = [skin_obj["log0"], skin_obj["log1"],
@@ -816,8 +824,33 @@ def main():
         defines["GT_SPLITO_TOP"] = oil_split0(True)
         defines["GT_SPLITO_BOT"] = oil_split0(False)
 
-    # ---- parallax mist layer (independent scroll band on plane B)
-    mist_mode = bgskin_mode and (REPO / "remaster" / "bgskin" / "bg_mist.png").exists()
+    # ---- parallax v2: Harry-driven layers (far mountains + mid treeline),
+    # 256px horizontal period so any hscroll value is seam-free on the
+    # 512px plane
+    p2_files = ["bg_mountains", "bg_treeline"]
+    parallax2 = bgskin_mode and all(
+        (REPO / "remaster" / "bgskin" / f"{f}.png").exists() for f in p2_files)
+    defines["PARALLAX2"] = 1 if parallax2 else 0
+    if parallax2:
+        from PIL import Image as _Im5
+        for fname, dname, rows_n in (("bg_mountains", "GT_MOUNT", 6),
+                                     ("bg_treeline", "GT_TREEL", 3)):
+            im = _Im5.open(REPO / "remaster" / "bgskin" / f"{fname}.png").convert("RGBA")
+            (pw, ph), pd = im.size, list(im.getdata())
+            assert (pw, ph) == (256, rows_n * 8), f"{fname}: bad size {im.size}"
+            def ppx(x, y):
+                c = pd[(y % ph) * pw + (x % pw)]
+                c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
+                return SKIN9.index(c9) + 1 if c9 in SKIN9 else 4
+            defines[dname] = tiles.count
+            for r in range(rows_n):
+                for c in range(32):
+                    tiles.add_tile([[ppx(c*8+x, r*8+y) for x in range(8)]
+                                    for y in range(8)])
+
+    # ---- parallax v1 fallback: ambient mist band (only without v2)
+    mist_mode = (bgskin_mode and not parallax2 and
+                 (REPO / "remaster" / "bgskin" / "bg_mist.png").exists())
     defines["MIST"] = 1 if mist_mode else 0
     if mist_mode:
         from PIL import Image as _Im4

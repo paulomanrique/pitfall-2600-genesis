@@ -8,3 +8,4 @@ tests/out/
 *.lst
 __pycache__/
 ma-analysis/
+remaster/reference/

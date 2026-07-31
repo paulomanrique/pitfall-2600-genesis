@@ -1,0 +1,302 @@
+"""Generate the original 16-bit background texture set.
+
+All drawing is deterministic, uses only the fixed Mega Drive-style palette,
+and is constructed from Pillow primitives (no source-image sampling).
+"""
+from pathlib import Path
+import math
+import random
+
+from PIL import Image, ImageDraw
+
+
+OUT = Path(__file__).resolve().parent
+P = {
+    "black": (0, 0, 0),
+    "deep_green": (0, 36, 0),
+    "forest": (36, 73, 36),
+    "mist": (73, 109, 73),
+    "leaf": (73, 146, 73),
+    "lime": (109, 146, 0),
+    "umber": (73, 36, 0),
+    "brown": (109, 73, 0),
+    "ochre": (146, 109, 0),
+    "sand": (146, 146, 36),
+    "gold": (182, 182, 36),
+    "navy": (36, 73, 109),
+    "water": (36, 109, 146),
+    "gray": (109, 109, 109),
+    "white": (255, 255, 255),
+}
+PALETTE = tuple(P.values())
+
+
+def rng(seed):
+    return random.Random(seed)
+
+
+def save(img, name):
+    img.save(OUT / name, optimize=False)
+
+
+def seal_x(img):
+    """Make the horizontal wrap explicit: right edge equals left edge."""
+    px = img.load()
+    for y in range(img.height):
+        px[img.width - 1, y] = px[0, y]
+
+
+def seal_y(img):
+    """Make the vertical wrap explicit: bottom edge equals top edge."""
+    px = img.load()
+    for x in range(img.width):
+        px[x, img.height - 1] = px[x, 0]
+
+
+def flecks(draw, r, w, h, colors, count, y0=0):
+    for _ in range(count):
+        x, y = r.randrange(w), r.randrange(y0, h)
+        c = r.choice(colors)
+        if r.random() < 0.76:
+            draw.point((x, y), fill=c)
+        else:
+            draw.line((x, y, min(w - 1, x + r.randrange(1, 3)), y), fill=c)
+
+
+def make_forest():
+    w, h = 320, 72
+    im = Image.new("RGB", (w, h), P["mist"])
+    d, r = ImageDraw.Draw(im), rng(2600)
+    # Pixel-banded mist, brightest around the horizon and center.
+    d.rectangle((0, 0, w - 1, 11), fill=P["forest"])
+    d.rectangle((0, 12, w - 1, 43), fill=P["mist"])
+    d.rectangle((0, 44, w - 1, h - 1), fill=P["forest"])
+    # Farthest trunks and fine hanging verticals.
+    for x in range(2, w, 7):
+        width = r.choice((1, 1, 2))
+        top = r.randrange(0, 18)
+        d.rectangle((x, top, x + width, 62), fill=P["forest"])
+        if r.random() < 0.4:
+            d.line((x + width + 2, top + 7, x + width + 2, r.randrange(27, 58)),
+                   fill=P["leaf"])
+    # Mid-layer forked silhouettes.
+    for x in range(-4, w, 23):
+        x += r.randrange(-4, 5)
+        bw = r.choice((3, 4, 5))
+        top = r.randrange(7, 29)
+        d.rectangle((x, top, x + bw, 67), fill=P["forest"])
+        d.line((x + 1, top + 18, x - r.randrange(5, 12), top + r.randrange(5, 15)),
+               fill=P["forest"], width=2)
+        d.line((x + bw - 1, top + 12, x + bw + r.randrange(7, 14), top + r.randrange(1, 9)),
+               fill=P["forest"], width=2)
+    # Near shrubs and dark vignette at both sides.
+    for x in range(w):
+        shrub = 60 - int(4 * math.sin(x * math.pi / 17) ** 2)
+        c = P["deep_green"] if x < 35 or x >= w - 35 else P["forest"]
+        d.rectangle((x, shrub, x, h - 1), fill=c)
+        if r.random() < 0.28:
+            d.point((x, max(45, shrub - r.randrange(1, 8))), fill=P["deep_green"])
+    for band, col in ((16, P["deep_green"]), (34, P["forest"])):
+        for x in list(range(band)) + list(range(w - band, w)):
+            if (x * 5 + band) % 11 < 3:
+                d.line((x, 0, x, h - 1), fill=col)
+    save(im, "bg_forest.png")
+
+
+def make_canopy():
+    im = Image.new("RGB", (32, 32), P["deep_green"])
+    d, r = ImageDraw.Draw(im), rng(101)
+    # Offset clumps cross boundaries; wrapping is painted explicitly.
+    for _ in range(44):
+        cx, cy = r.randrange(32), r.randrange(32)
+        rad = r.choice((1, 2, 2, 3, 4))
+        col = r.choices([P["forest"], P["leaf"], P["lime"], P["deep_green"]],
+                        [9, 6, 2, 5])[0]
+        for ox in (-32, 0, 32):
+            for oy in (-32, 0, 32):
+                d.rectangle((cx + ox - rad, cy + oy - rad // 2,
+                             cx + ox + rad, cy + oy + rad // 2), fill=col)
+                if col in (P["leaf"], P["lime"]):
+                    d.point((cx + ox - 1, cy + oy - 1), fill=P["lime"])
+    seal_x(im)
+    seal_y(im)
+    save(im, "canopy_fill.png")
+
+
+def make_trunk():
+    im = Image.new("RGB", (8, 48), P["brown"])
+    d, r = ImageDraw.Draw(im), rng(808)
+    d.rectangle((0, 0, 0, 47), fill=P["umber"])
+    d.rectangle((7, 0, 7, 47), fill=P["umber"])
+    d.line((2, 0, 2, 47), fill=P["ochre"])
+    d.line((5, 0, 5, 47), fill=P["umber"])
+    for _ in range(24):
+        x, y = r.randrange(1, 7), r.randrange(47)
+        c = r.choice((P["sand"], P["ochre"], P["umber"], P["black"]))
+        d.line((x, y, x, min(47, y + r.randrange(1, 4))), fill=c)
+    seal_y(im)
+    save(im, "trunk.png")
+
+
+def make_dirt_top():
+    im = Image.new("RGB", (32, 16), P["brown"])
+    d, r = ImageDraw.Draw(im), rng(32016)
+    d.line((0, 0, 31, 0), fill=P["gold"])
+    d.line((0, 1, 31, 1), fill=P["sand"])
+    d.rectangle((0, 2, 31, 4), fill=P["ochre"])
+    flecks(d, r, 32, 16, [P["umber"], P["ochre"], P["sand"], P["black"]], 47, 3)
+    for x in (5, 18, 25):
+        d.point((x, 8 + x % 4), fill=P["gray"])
+        d.point((x + 1, 8 + x % 4), fill=P["sand"])
+    seal_x(im)
+    save(im, "dirt_top.png")
+
+
+def make_dirt_strata():
+    im = Image.new("RGB", (32, 16), P["umber"])
+    d, r = ImageDraw.Draw(im), rng(1616)
+    d.rectangle((0, 0, 31, 2), fill=P["brown"])
+    flecks(d, r, 32, 16, [P["black"], P["brown"], P["ochre"], P["gray"]], 38)
+    d.line((4, 0, 7, 6, 10, 8), fill=P["brown"])
+    d.line((22, 2, 20, 7, 17, 12), fill=P["black"])
+    d.rectangle((26, 10, 29, 12), fill=P["gray"])
+    d.line((27, 9, 29, 9), fill=P["sand"])
+    seal_x(im)
+    save(im, "dirt_strata.png")
+
+
+def make_water():
+    im = Image.new("RGB", (32, 16), P["navy"])
+    d = ImageDraw.Draw(im)
+    d.rectangle((0, 3, 31, 13), fill=P["water"])
+    d.line((0, 2, 31, 2), fill=P["gray"])
+    d.line((0, 14, 31, 14), fill=P["navy"])
+    for x0, x1, y, c in [
+        (3, 11, 5, P["white"]), (18, 27, 6, P["gray"]),
+        (7, 17, 9, P["navy"]), (21, 30, 11, P["white"]),
+        (1, 6, 12, P["navy"]), (12, 24, 13, P["gray"]),
+    ]:
+        d.line((x0, y, x1, y), fill=c)
+        d.point((x0 - 1 if x0 else x0, y + 1), fill=c)
+        d.point((min(31, x1 + 1), y + 1), fill=c)
+    seal_x(im)
+    save(im, "water.png")
+
+
+def make_ceiling():
+    im = Image.new("RGB", (32, 16), P["black"])
+    d, r = ImageDraw.Draw(im), rng(770)
+    d.rectangle((0, 0, 31, 2), fill=P["ochre"])
+    d.rectangle((0, 3, 31, 5), fill=P["brown"])
+    d.rectangle((0, 6, 31, 8), fill=P["umber"])
+    flecks(d, r, 32, 9, [P["sand"], P["black"], P["brown"]], 22)
+    for x in (3, 11, 23, 29):
+        d.line((x, 7, x, 8 + (x % 3)), fill=P["umber"])
+    seal_x(im)
+    save(im, "ceiling.png")
+
+
+def make_cave():
+    im = Image.new("RGB", (32, 32), P["black"])
+    d, r = ImageDraw.Draw(im), rng(1)
+    for _ in range(18):
+        x, y = r.randrange(1, 31), r.randrange(1, 31)
+        d.point((x, y), fill=r.choice((P["umber"], P["deep_green"], P["forest"])))
+    seal_x(im)
+    seal_y(im)
+    save(im, "cave_fill.png")
+
+
+def make_floor():
+    im = Image.new("RGB", (32, 8), P["umber"])
+    d = ImageDraw.Draw(im)
+    d.line((0, 0, 31, 0), fill=P["sand"])
+    blocks = [(0, 8), (9, 17), (18, 25), (26, 31)]
+    for i, (a, b) in enumerate(blocks):
+        d.polygon(((a, 2), (b, 1), (min(31, b + 1), 5), (a + 2, 7), (a, 5)),
+                  fill=P["brown"] if i % 2 else P["ochre"])
+        d.line((a + 1, 2, b - 1, 2), fill=P["sand"])
+        d.point(((a + b) // 2, 5), fill=P["umber"])
+    seal_x(im)
+    save(im, "cave_floor.png")
+
+
+def make_ladder():
+    im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    # Rails run through the vertical boundary; row 0 and row 15 match.
+    for x in (3, 4, 11, 12):
+        d.line((x, 0, x, 15), fill=P["brown"] + (255,))
+    d.line((4, 0, 4, 15), fill=P["sand"] + (255,))
+    d.line((12, 0, 12, 15), fill=P["umber"] + (255,))
+    for y in (4, 11):
+        d.rectangle((3, y, 12, y + 1), fill=P["ochre"] + (255,))
+        d.line((4, y, 11, y), fill=P["sand"] + (255,))
+    seal_y(im)
+    save(im, "ladder.png")
+
+
+def tile(draw_on, texture, box):
+    x0, y0, x1, y1 = box
+    for y in range(y0, y1, texture.height):
+        for x in range(x0, x1, texture.width):
+            draw_on.paste(texture, (x, y))
+
+
+def make_preview():
+    names = [
+        "bg_forest.png", "canopy_fill.png", "trunk.png", "dirt_top.png",
+        "dirt_strata.png", "water.png", "ceiling.png", "cave_fill.png",
+        "cave_floor.png", "ladder.png",
+    ]
+    thumbs = []
+    for name in names:
+        src = Image.open(OUT / name).convert("RGBA")
+        # Show small textures repeated, so seams are visible.
+        panel = Image.new("RGBA", (320, 96), P["black"] + (255,))
+        if name == "bg_forest.png":
+            panel.paste(src, (0, 12))
+        else:
+            tile(panel, src, (0, 0, 320, 96))
+        thumbs.append(panel.resize((960, 288), Image.Resampling.NEAREST))
+    # Cohesion strip: forest, canopy, surface/water, ceiling, cave and floor.
+    strip = Image.new("RGBA", (320, 176), P["black"] + (255,))
+    strip.paste(Image.open(OUT / "bg_forest.png").convert("RGBA"), (0, 0))
+    tile(strip, Image.open(OUT / "canopy_fill.png").convert("RGBA"), (0, 0, 320, 18))
+    for x in (34, 102, 174, 250):
+        trunk = Image.open(OUT / "trunk.png").convert("RGBA")
+        tile(strip, trunk, (x, 10, x + 8, 72))
+    tile(strip, Image.open(OUT / "dirt_top.png").convert("RGBA"), (0, 72, 320, 88))
+    tile(strip, Image.open(OUT / "water.png").convert("RGBA"), (112, 72, 240, 88))
+    tile(strip, Image.open(OUT / "dirt_strata.png").convert("RGBA"), (0, 88, 320, 104))
+    tile(strip, Image.open(OUT / "ceiling.png").convert("RGBA"), (0, 104, 320, 120))
+    tile(strip, Image.open(OUT / "cave_fill.png").convert("RGBA"), (0, 120, 320, 168))
+    tile(strip, Image.open(OUT / "cave_floor.png").convert("RGBA"), (0, 168, 320, 176))
+    ladder = Image.open(OUT / "ladder.png").convert("RGBA")
+    tile(strip, ladder, (64, 88, 80, 168))
+    strip = strip.resize((960, 528), Image.Resampling.NEAREST)
+    canvas = Image.new("RGB", (960, len(thumbs) * 288 + 528), P["black"])
+    for i, thumb in enumerate(thumbs):
+        canvas.paste(thumb.convert("RGB"), (0, i * 288))
+    canvas.paste(strip.convert("RGB"), (0, len(thumbs) * 288))
+    save(canvas, "preview.png")
+
+
+def main():
+    OUT.mkdir(parents=True, exist_ok=True)
+    make_forest()
+    make_canopy()
+    make_trunk()
+    make_dirt_top()
+    make_dirt_strata()
+    make_water()
+    make_ceiling()
+    make_cave()
+    make_floor()
+    make_ladder()
+    make_preview()
+    print("Generated 10 textures and preview.png")
+
+
+if __name__ == "__main__":
+    main()

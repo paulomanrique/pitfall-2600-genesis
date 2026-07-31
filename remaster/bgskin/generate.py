@@ -105,22 +105,63 @@ def make_forest():
 
 def make_canopy():
     im = Image.new("RGB", (32, 32), P["deep_green"])
-    d, r = ImageDraw.Draw(im), rng(101)
-    # Offset clumps cross boundaries; wrapping is painted explicitly.
-    for _ in range(44):
-        cx, cy = r.randrange(32), r.randrange(32)
-        rad = r.choice((1, 2, 2, 3, 4))
-        col = r.choices([P["forest"], P["leaf"], P["lime"], P["deep_green"]],
-                        [9, 6, 2, 5])[0]
+    d = ImageDraw.Draw(im)
+
+    def wrapped_ellipse(box, color):
+        x0, y0, x1, y1 = box
         for ox in (-32, 0, 32):
             for oy in (-32, 0, 32):
-                d.rectangle((cx + ox - rad, cy + oy - rad // 2,
-                             cx + ox + rad, cy + oy + rad // 2), fill=col)
-                if col in (P["leaf"], P["lime"]):
-                    d.point((cx + ox - 1, cy + oy - 1), fill=P["lime"])
+                d.ellipse((x0 + ox, y0 + oy, x1 + ox, y1 + oy), fill=color)
+
+    # Hand-composed overlapping crowns avoid a directional noise/repeat pattern.
+    masses = [
+        (1, 3, 12, 12), (8, 0, 21, 10), (18, 3, 31, 14),
+        (27, 0, 38, 10), (3, 12, 17, 24), (14, 9, 27, 21),
+        (24, 14, 36, 27), (-5, 20, 9, 32), (7, 23, 21, 36),
+        (18, 22, 31, 34), (28, 25, 39, 37),
+    ]
+    for box in masses:
+        wrapped_ellipse(box, P["forest"])
+    # Dark pockets remain between crowns and give the canopy depth.
+    for box in [(6, 10, 11, 15), (20, 12, 25, 18), (29, 8, 34, 14),
+                (1, 27, 6, 32), (14, 25, 20, 31)]:
+        wrapped_ellipse(box, P["deep_green"])
+    # Smaller leaf lobes sit on the upper/outer faces of each crown.
+    for box in [(2, 2, 8, 7), (10, 0, 17, 6), (19, 3, 27, 9),
+                (29, 1, 35, 7), (4, 13, 11, 19), (15, 10, 22, 16),
+                (25, 15, 32, 21), (8, 23, 15, 29), (20, 22, 27, 28)]:
+        wrapped_ellipse(box, P["leaf"])
+    # Sparse one-pixel highlights trace top edges without turning into stripes.
+    for x, y in [(3, 2), (6, 3), (11, 0), (15, 1), (20, 3), (24, 4),
+                 (30, 1), (1, 13), (5, 12), (16, 10), (19, 11),
+                 (26, 14), (29, 15), (9, 22), (13, 23), (21, 21)]:
+        d.point((x, y), fill=P["lime"])
     seal_x(im)
     seal_y(im)
     save(im, "canopy_fill.png")
+
+
+def make_mist():
+    w, h = 320, 24
+    im = Image.new("RGB", (w, h), P["mist"])
+    d, r = ImageDraw.Draw(im), rng(32024)
+    # A quiet opaque mist band with distant, low-contrast forest structure.
+    d.rectangle((0, 0, w - 1, 2), fill=P["leaf"])
+    for x in range(3, w, 11):
+        width = r.choice((1, 1, 2))
+        top = r.randrange(0, 8)
+        d.rectangle((x, top, x + width, h - 1), fill=P["forest"])
+        if r.random() < 0.55:
+            side = r.choice((-1, 1))
+            d.line((x + width // 2, top + 7,
+                    x + side * r.randrange(3, 8), top + r.randrange(2, 7)),
+                   fill=P["forest"])
+    # Wisps break up the silhouettes while preserving a pale read.
+    for x0, x1, y in [(0, 42, 9), (30, 91, 14), (78, 141, 7),
+                      (128, 194, 17), (181, 247, 11), (231, 319, 16)]:
+        d.line((x0, y, x1, y), fill=P["leaf"])
+    seal_x(im)
+    save(im, "bg_mist.png")
 
 
 def make_trunk():
@@ -245,7 +286,7 @@ def tile(draw_on, texture, box):
 
 def make_preview():
     names = [
-        "bg_forest.png", "canopy_fill.png", "trunk.png", "dirt_top.png",
+        "bg_forest.png", "bg_mist.png", "canopy_fill.png", "trunk.png", "dirt_top.png",
         "dirt_strata.png", "water.png", "ceiling.png", "cave_fill.png",
         "cave_floor.png", "ladder.png",
     ]
@@ -254,7 +295,7 @@ def make_preview():
         src = Image.open(OUT / name).convert("RGBA")
         # Show small textures repeated, so seams are visible.
         panel = Image.new("RGBA", (320, 96), P["black"] + (255,))
-        if name == "bg_forest.png":
+        if name in ("bg_forest.png", "bg_mist.png"):
             panel.paste(src, (0, 12))
         else:
             tile(panel, src, (0, 0, 320, 96))
@@ -262,6 +303,7 @@ def make_preview():
     # Cohesion strip: forest, canopy, surface/water, ceiling, cave and floor.
     strip = Image.new("RGBA", (320, 176), P["black"] + (255,))
     strip.paste(Image.open(OUT / "bg_forest.png").convert("RGBA"), (0, 0))
+    strip.paste(Image.open(OUT / "bg_mist.png").convert("RGBA"), (0, 36))
     tile(strip, Image.open(OUT / "canopy_fill.png").convert("RGBA"), (0, 0, 320, 18))
     for x in (34, 102, 174, 250):
         trunk = Image.open(OUT / "trunk.png").convert("RGBA")
@@ -285,6 +327,7 @@ def make_preview():
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     make_forest()
+    make_mist()
     make_canopy()
     make_trunk()
     make_dirt_top()
@@ -295,7 +338,7 @@ def main():
     make_floor()
     make_ladder()
     make_preview()
-    print("Generated 10 textures and preview.png")
+    print("Generated 11 textures and preview.png")
 
 
 if __name__ == "__main__":

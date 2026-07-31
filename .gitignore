@@ -9,3 +9,4 @@ tests/out/
 __pycache__/
 ma-analysis/
 remaster/reference/
+tests/host_sim.exe

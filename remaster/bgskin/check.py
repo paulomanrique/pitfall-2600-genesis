@@ -15,6 +15,7 @@ PALETTE = {
 }
 SPECS = {
     "bg_forest.png": ((320, 72), ""),
+    "bg_mist.png": ((320, 24), "x"),
     "canopy_fill.png": ((32, 32), "xy"),
     "trunk.png": ((8, 48), "y"),
     "dirt_top.png": ((32, 16), "x"),

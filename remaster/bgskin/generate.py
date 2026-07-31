@@ -104,37 +104,40 @@ def make_forest():
 
 
 def make_canopy():
-    im = Image.new("RGB", (32, 32), P["deep_green"])
+    im = Image.new("RGB", (32, 32), P["forest"])
     d = ImageDraw.Draw(im)
 
-    def wrapped_ellipse(box, color):
-        x0, y0, x1, y1 = box
+    def wrapped_polygon(points, color):
         for ox in (-32, 0, 32):
             for oy in (-32, 0, 32):
-                d.ellipse((x0 + ox, y0 + oy, x1 + ox, y1 + oy), fill=color)
+                d.polygon([(x + ox, y + oy) for x, y in points], fill=color)
 
-    # Hand-composed overlapping crowns avoid a directional noise/repeat pattern.
-    masses = [
-        (1, 3, 12, 12), (8, 0, 21, 10), (18, 3, 31, 14),
-        (27, 0, 38, 10), (3, 12, 17, 24), (14, 9, 27, 21),
-        (24, 14, 36, 27), (-5, 20, 9, 32), (7, 23, 21, 36),
-        (18, 22, 31, 34), (28, 25, 39, 37),
+    # Interlocking leaf patches have stepped, unequal outlines instead of
+    # repeated circular lobes. Wrapping copies make edge clusters continuous.
+    leaf_patches = [
+        [(-5, 2), (2, -2), (8, 0), (10, 5), (6, 9), (0, 8)],
+        [(8, 3), (13, 0), (19, 2), (21, 7), (17, 11), (11, 9)],
+        [(21, -2), (29, 0), (35, 5), (31, 10), (24, 8)],
+        [(-3, 13), (3, 9), (9, 12), (11, 18), (6, 22), (0, 20)],
+        [(10, 14), (15, 9), (22, 11), (24, 17), (20, 22), (13, 21)],
+        [(23, 13), (29, 9), (36, 14), (34, 21), (28, 23), (22, 19)],
+        [(-4, 27), (2, 21), (9, 23), (12, 29), (7, 35), (0, 34)],
+        [(11, 26), (17, 20), (24, 24), (23, 31), (18, 35), (12, 32)],
+        [(24, 26), (30, 21), (36, 26), (34, 34), (27, 35)],
     ]
-    for box in masses:
-        wrapped_ellipse(box, P["forest"])
-    # Dark pockets remain between crowns and give the canopy depth.
-    for box in [(6, 10, 11, 15), (20, 12, 25, 18), (29, 8, 34, 14),
-                (1, 27, 6, 32), (14, 25, 20, 31)]:
-        wrapped_ellipse(box, P["deep_green"])
-    # Smaller leaf lobes sit on the upper/outer faces of each crown.
-    for box in [(2, 2, 8, 7), (10, 0, 17, 6), (19, 3, 27, 9),
-                (29, 1, 35, 7), (4, 13, 11, 19), (15, 10, 22, 16),
-                (25, 15, 32, 21), (8, 23, 15, 29), (20, 22, 27, 28)]:
-        wrapped_ellipse(box, P["leaf"])
-    # Sparse one-pixel highlights trace top edges without turning into stripes.
-    for x, y in [(3, 2), (6, 3), (11, 0), (15, 1), (20, 3), (24, 4),
-                 (30, 1), (1, 13), (5, 12), (16, 10), (19, 11),
-                 (26, 14), (29, 15), (9, 22), (13, 23), (21, 21)]:
+    for points in leaf_patches:
+        wrapped_polygon(points, P["leaf"])
+    # Jagged recesses split the mass into depth planes.
+    for points in [[(5, 7), (9, 6), (11, 9), (8, 12), (4, 10)],
+                   [(19, 7), (24, 8), (23, 12), (19, 13), (17, 10)],
+                   [(3, 20), (8, 19), (10, 23), (7, 26), (2, 24)],
+                   [(18, 20), (22, 19), (26, 22), (23, 26), (18, 25)],
+                   [(29, 29), (34, 27), (35, 33), (31, 35)]]:
+        wrapped_polygon(points, P["deep_green"])
+    # Bright pixels hug only exposed upper faces; paired pixels imply leaves.
+    for x, y in [(1, 0), (2, 1), (10, 3), (11, 3), (15, 1), (24, 0),
+                 (29, 1), (1, 12), (2, 12), (13, 12), (14, 11), (27, 11),
+                 (0, 25), (12, 25), (13, 24), (28, 24), (29, 24)]:
         d.point((x, y), fill=P["lime"])
     seal_x(im)
     seal_y(im)
@@ -164,17 +167,80 @@ def make_mist():
     save(im, "bg_mist.png")
 
 
+def make_mountains():
+    """Quiet blue-green distance with two wrapped ridges and basal haze."""
+    w, h = 256, 48
+    im = Image.new("RGB", (w, h), P["gray"])
+    d = ImageDraw.Draw(im)
+    d.rectangle((0, 0, w - 1, 18), fill=P["mist"])
+
+    def ridge(points, color):
+        d.polygon(points + [(w - 1, h - 1), (0, h - 1)], fill=color)
+
+    back = [(0, 31), (18, 24), (36, 29), (57, 19), (76, 27),
+            (99, 22), (122, 30), (147, 17), (171, 26), (196, 21),
+            (222, 29), (242, 23), (255, 31)]
+    front = [(0, 38), (21, 31), (43, 36), (68, 27), (92, 37),
+             (116, 30), (139, 39), (165, 28), (190, 36), (214, 29),
+             (237, 37), (255, 38)]
+    ridge(back, P["navy"])
+    # Sparse haze-colored cuts soften the far ridge.
+    for x0, x1, y in [(23, 48, 29), (83, 111, 27), (175, 203, 28)]:
+        d.line((x0, y, x1, y), fill=P["mist"])
+    ridge(front, P["forest"])
+    d.rectangle((0, 42, w - 1, 44), fill=P["mist"])
+    d.rectangle((0, 45, w - 1, 47), fill=P["forest"])
+    seal_x(im)
+    save(im, "bg_mountains.png")
+
+
+def make_treeline():
+    """A crisp mid-distance jungle silhouette, explicitly wrap-safe."""
+    w, h = 256, 24
+    im = Image.new("RGB", (w, h), P["forest"])
+    d, r = ImageDraw.Draw(im), rng(25624)
+    d.rectangle((0, 11, w - 1, h - 1), fill=P["deep_green"])
+    # Thin trunks show through the lower silhouette.
+    for x in (9, 27, 54, 78, 105, 133, 158, 188, 218, 242):
+        d.rectangle((x, 7 + x % 4, x + (x % 2), 23), fill=P["forest"])
+    # Uneven crowns overlap to avoid a picket-fence rhythm.
+    crowns = [(-8, 2, 13, 15), (7, 0, 27, 13), (22, 4, 43, 16),
+              (38, 1, 64, 14), (58, 5, 76, 17), (70, 0, 96, 14),
+              (91, 3, 113, 16), (108, 1, 137, 14), (132, 5, 151, 17),
+              (145, 0, 174, 14), (169, 3, 190, 16), (184, 1, 212, 14),
+              (207, 5, 227, 17), (220, 0, 247, 14), (241, 2, 264, 15)]
+    for box in crowns:
+        d.ellipse(box, fill=P["deep_green"])
+    for _ in range(28):
+        x = r.randrange(w)
+        y = r.randrange(2, 12)
+        if im.getpixel((x, y)) == P["deep_green"]:
+            d.point((x, y), fill=P["leaf"] if r.random() < .35 else P["forest"])
+    seal_x(im)
+    save(im, "bg_treeline.png")
+
+
 def make_trunk():
     im = Image.new("RGB", (8, 48), P["brown"])
-    d, r = ImageDraw.Draw(im), rng(808)
-    d.rectangle((0, 0, 0, 47), fill=P["umber"])
-    d.rectangle((7, 0, 7, 47), fill=P["umber"])
-    d.line((2, 0, 2, 47), fill=P["ochre"])
-    d.line((5, 0, 5, 47), fill=P["umber"])
-    for _ in range(24):
-        x, y = r.randrange(1, 7), r.randrange(47)
-        c = r.choice((P["sand"], P["ochre"], P["umber"], P["black"]))
-        d.line((x, y, x, min(47, y + r.randrange(1, 4))), fill=c)
+    d = ImageDraw.Draw(im)
+    d.line((0, 0, 0, 47), fill=P["black"])
+    d.line((1, 0, 1, 47), fill=P["umber"])
+    d.line((6, 0, 6, 47), fill=P["ochre"])
+    d.line((7, 0, 7, 47), fill=P["umber"])
+    # Broken vertical grain and a readable central knot.
+    for x, y0, y1, c in [(2, 2, 12, "ochre"), (4, 0, 8, "umber"),
+                          (3, 15, 26, "sand"), (5, 20, 34, "umber"),
+                          (2, 31, 44, "ochre"), (4, 38, 47, "sand")]:
+        d.line((x, y0, x, y1), fill=P[c])
+    d.rectangle((2, 25, 5, 29), fill=P["umber"])
+    d.rectangle((3, 26, 4, 28), fill=P["black"])
+    d.point((5, 25), fill=P["sand"])
+    # A slim vine crosses diagonally and wraps at both sides.
+    for y in range(7, 16):
+        x = (y - 7) % 8
+        d.point((x, y), fill=P["deep_green"])
+        if x < 7:
+            d.point((x + 1, y), fill=P["forest"])
     seal_y(im)
     save(im, "trunk.png")
 
@@ -300,7 +366,8 @@ def tile(draw_on, texture, box):
 
 def make_preview():
     names = [
-        "bg_forest.png", "bg_mist.png", "canopy_fill.png", "trunk.png", "dirt_top.png",
+        "bg_mountains.png", "bg_treeline.png", "bg_forest.png", "bg_mist.png",
+        "canopy_fill.png", "trunk.png", "dirt_top.png",
         "dirt_strata.png", "water.png", "ceiling.png", "cave_fill.png",
         "cave_floor.png", "ladder.png",
     ]
@@ -309,7 +376,7 @@ def make_preview():
         src = Image.open(OUT / name).convert("RGBA")
         # Show small textures repeated, so seams are visible.
         panel = Image.new("RGBA", (320, 96), P["black"] + (255,))
-        if name in ("bg_forest.png", "bg_mist.png"):
+        if name in ("bg_mountains.png", "bg_treeline.png", "bg_forest.png", "bg_mist.png"):
             panel.paste(src, (0, 12))
         else:
             tile(panel, src, (0, 0, 320, 96))
@@ -342,6 +409,8 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     make_forest()
     make_mist()
+    make_mountains()
+    make_treeline()
     make_canopy()
     make_trunk()
     make_dirt_top()
@@ -352,7 +421,7 @@ def main():
     make_floor()
     make_ladder()
     make_preview()
-    print("Generated 11 textures and preview.png")
+    print("Generated 13 textures and preview.png")
 
 
 if __name__ == "__main__":

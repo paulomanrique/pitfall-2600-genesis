@@ -16,6 +16,14 @@ RUN_SPREAD = {
     2: (None, 7), 6: (None, 7),
     1: (6, 12), 3: (6, 12), 5: (6, 12), 7: (6, 12),
 }
+FULL_HEIGHT = {*(f"run{i}.png" for i in range(8)), "stand0.png", "stand1.png",
+               "jump_rise.png", "jump_apex.png", "jump_fall.png",
+               "swing0.png", "swing1.png", *(f"climb{i}.png" for i in range(4))}
+GROUNDED = {*(f"run{i}.png" for i in range(8)), "stand0.png", "stand1.png",
+            "land.png", "kneel.png", "jump_rise.png",
+            *(f"climb{i}.png" for i in range(4))}
+HEAD_AT_TOP = {*(f"run{i}.png" for i in range(8)), "stand0.png", "stand1.png",
+               *(f"climb{i}.png" for i in range(4))}
 
 
 def main():
@@ -35,11 +43,32 @@ def main():
             failures.append(f"{name}: size {im.size}, expected (24, 32)")
         if any(any(v not in VALID for v in c) for c in opaque):
             failures.append(f"{name}: contains non-MD color")
-        if not any(im.getpixel((x,31))[3] for x in range(24)):
-            failures.append(f"{name}: feet row 31 unoccupied")
-        xs = [i % 24 for i,p in enumerate(pixels) if p[3]]
-        if xs and max(xs)-min(xs)+1 > 20:
-            failures.append(f"{name}: silhouette width {max(xs)-min(xs)+1} exceeds 20")
+        alpha_bbox = im.getchannel("A").getbbox()
+        if not alpha_bbox:
+            failures.append(f"{name}: sprite is fully transparent")
+        else:
+            x0, y0, x1, y1 = alpha_bbox
+            width, height = x1 - x0, y1 - y0
+            if not 12 <= width <= 22:
+                failures.append(f"{name}: opaque width {width}, expected 12..22")
+            expected_height = ((30, 32) if name in FULL_HEIGHT else
+                               (24, 27) if name == "kneel.png" else
+                               (27, 30) if name == "land.png" else None)
+            if expected_height and not expected_height[0] <= height <= expected_height[1]:
+                failures.append(f"{name}: opaque height {height}, expected {expected_height[0]}..{expected_height[1]}")
+            if name in HEAD_AT_TOP and not 0 <= y0 <= 2:
+                failures.append(f"{name}: head top row {y0}, expected 0..2")
+        torso_spans = []
+        for y in range(10, 21):
+            row_xs = [x for x in range(24) if im.getpixel((x, y))[3]]
+            if row_xs:
+                torso_spans.append(max(row_xs) - min(row_xs) + 1)
+        torso = max(torso_spans, default=0)
+        if not 9 <= torso <= 12:
+            failures.append(f"{name}: row-10..20 torso span {torso}, expected 9..12")
+        if name in GROUNDED and (not alpha_bbox or alpha_bbox[3] != 32):
+            lowest = alpha_bbox[3] - 1 if alpha_bbox else "none"
+            failures.append(f"{name}: lowest opaque pixel is row {lowest}, expected 31")
         if name.startswith("run"):
             frame = int(name[3])
             stride_xs = [x for y in range(26, 32) for x in range(24)
@@ -52,7 +81,7 @@ def main():
             if high is not None and spread > high:
                 failures.append(f"{name}: bottom-six spread {spread}, expected <= {high}")
             print(f"{name}: bottom-six boot/trouser spread = {spread}px")
-        print(f"{name}: 24x32, {len(opaque):2d} opaque colors, feet row occupied")
+        print(f"{name}: bbox={alpha_bbox}, torso={torso}px, {len(opaque):2d} colors")
     if len(union) > 15:
         failures.append(f"shared palette has {len(union)} opaque colors (max 15)")
     print(f"Shared opaque palette: {len(union)} colors")

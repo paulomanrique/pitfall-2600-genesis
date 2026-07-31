@@ -759,7 +759,11 @@ def main():
                                 row.append(0)
                             else:
                                 c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
-                                row.append(p2.index(c9) + 1)
+                                if c9 in p2:
+                                    row.append(p2.index(c9) + 1)
+                                else:   # picker candidates: snap to nearest
+                                    row.append(1 + min(range(len(p2)), key=lambda k:
+                                        sum((a-b)**2 for a, b in zip(p2[k], c9))))
                         px.append(row)
                     tiles.add_tile(px)
             return first2
@@ -771,6 +775,19 @@ def main():
         skin_obj["croc0"] = obj_tiles_cm("croc0", croc_wt, 2)
         skin_obj["croc1"] = obj_tiles_cm("croc1", croc_wt, 2)
         defines["CROC_WT"] = croc_wt
+        # candidate picker: remaster/objects/pick/<n>/croc{0,1}.png emit
+        # contiguously (16 tiles per candidate) so a debug build can show
+        # each candidate on a different croc copy for side-by-side choice
+        pick_dir = ob_dir / "pick"
+        picks = sorted(p for p in pick_dir.glob("*") if p.is_dir()) if pick_dir.exists() else []
+        defines["CROC_PICK_N"] = len(picks)
+        if picks:
+            defines["GT_CROCPICK"] = tiles.count
+            for pd in picks:
+                for fn in ("croc0", "croc1"):
+                    im = _Im3.open(pd / f"{fn}.png").convert("RGBA")
+                    osrc[f"pick_{pd.name}_{fn}"] = (im.size, list(im.getdata()))
+                    obj_tiles_cm(f"pick_{pd.name}_{fn}", croc_wt, 2)
         # 4-frame rolling-log animation, contiguous for GT_LOGV + f*4
         defines["GT_LOGV"] = tiles.count
         for f in ("log0", "log1", "log2", "log3"):

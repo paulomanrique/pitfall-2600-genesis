@@ -461,9 +461,17 @@ void render_frame(void)
         s16 top = anchor_top(OBJ_TOP + 15 + (logShift ? 1 : 0), objH);
         const u8 *offs = copyOffs[nusize1 < 7 ? nusize1 : 0];
         for (u8 i = 0; i < 3 && offs[i] != 0xFF; i++) {
+            u16 t = objTile;
+#if defined(CROC_PICK) && CROC_PICK_N > 0
+            /* candidate picker build: each croc copy shows a different
+             * candidate so they can be compared in game, at real size */
+            if (dispFrameId == OF_CROCO0 || dispFrameId == OF_CROCO1)
+                t = TILEA(GT_CROCPICK + (i % CROC_PICK_N) * 16
+                          + ((dispFrameId == OF_CROCO1) ? 8 : 0));
+#endif
             VDP_setSpriteFull(si, HWX(MDX((u8)(xPosObject + offs[i]) + SPR_XOFS) + objXpix),
                               HWY(top), objSize,
-                              TILE_ATTR_FULL(objPal, 1, 0, 0, objTile),
+                              TILE_ATTR_FULL(objPal, 1, 0, 0, t),
                               si + 1);
             si++;
         }

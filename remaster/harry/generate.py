@@ -88,32 +88,45 @@ def leg(d, hip, knee, foot):
     line(d, [(foot[0],30),(min(22,foot[0]+2),30)], MID_BROWN, 1)
 
 
+def lifted_leg(d, hip, knee, foot):
+    """Bent running leg whose boot is visibly clear of the ground."""
+    line(d, [hip, knee], OLIVE_D, 4)
+    line(d, [hip, knee], OLIVE, 2)
+    line(d, [knee, foot], OLIVE_D, 4)
+    line(d, [knee, foot], OLIVE, 2)
+    line(d, [(foot[0]-2,foot[1]),(foot[0]+1,foot[1])], SHADOW, 2)
+    px(d, foot[0]-2, foot[1]-1, MID_BROWN)
+
+
 def new(): return Image.new("RGBA", (24, 32), T)
 
 
-# Explicit four-phase half-cycle, then opposing-leg half.  Each tuple is
-# (body bob, rear leg knee/foot, front leg knee/foot, rear hand, front hand).
+# Explicit contact/down/passing/drive half-cycle, then the legs swap.  Points
+# are knee/boot coordinates; the final flag says whether the boot is planted.
+# Contact boot anchors are x=6 and x=18: exactly +/-6 from sprite centre.
 RUN = [
-    (0, ((9,25),(4,31)),  ((15,24),(20,31)), (18,18),(6,18)),   # contact
-    (1, ((10,26),(7,31)), ((15,26),(18,31)), (17,19),(7,20)),   # recoil/down
-    (0, ((12,25),(11,31)),((14,24),(16,31)), (15,20),(8,17)),   # passing
-    (-1,((14,23),(18,31)),((10,25),(7,31)),  (8,17),(18,19)),   # push-off/up
-    (0, ((15,24),(20,31)),((9,25),(4,31)),   (6,18),(18,18)),
-    (1, ((15,26),(18,31)),((10,26),(7,31)),  (7,20),(17,19)),
-    (0, ((14,24),(16,31)),((12,25),(11,31)), (8,17),(15,20)),
-    (-1,((10,25),(7,31)), ((14,23),(18,31)), (18,19),(8,17)),
+    # bob, back leg, front leg, back hand, front hand
+    (0, ((9,25),(6,31),1),   ((15,24),(18,31),1), (5,18),(18,9)),
+    (1, ((10,25),(8,28),0),  ((15,27),(15,31),1), (6,20),(19,12)),
+    (0, ((11,25),(10,25),0), ((13,27),(12,31),1), (7,20),(18,11)),
+    (-1,((10,26),(7,31),1),  ((16,22),(14,25),0), (18,11),(6,18)),
+    (0, ((15,24),(18,31),1), ((9,25),(6,31),1),   (18,9),(5,18)),
+    (1, ((15,27),(15,31),1), ((10,25),(8,28),0),  (19,12),(6,20)),
+    (0, ((13,27),(12,31),1), ((11,25),(10,25),0), (18,11),(7,20)),
+    (-1,((16,22),(14,25),0), ((10,26),(7,31),1),  (6,18),(18,11)),
 ]
 
 
 def run(i):
     im=new(); d=ImageDraw.Draw(im); bob, rear, front, rh, fh = RUN[i]
-    hat_head(d, 9, 1+bob)
-    hip=body(d, 8, 10+bob, lean=1, tail=i in (3,7))
+    # The down frames visibly start at y=1; all other hats start at y=0.
+    hat_head(d, 9, 1 if i in (1,5) else 0)
+    hip=body(d, 8, 10+bob, lean=2, tail=i in (3,7))
     # Rear limbs first: overlap makes the near-side/front limb read cleanly.
     arm(d,(10,12+bob),((10+rh[0])//2,15+bob),rh)
-    leg(d,(11,hip[1]),rear[0],rear[1])
+    (leg if rear[2] else lifted_leg)(d,(11,hip[1]),rear[0],rear[1])
     arm(d,(15,12+bob),((15+fh[0])//2,15+bob),fh)
-    leg(d,(14,hip[1]),front[0],front[1])
+    (leg if front[2] else lifted_leg)(d,(14,hip[1]),front[0],front[1])
     return im
 
 
@@ -166,7 +179,8 @@ def swing(kick=False):
     return im
 
 
-def back_head(d, x, y):
+def back_head(d, x, y, look_up=False):
+    y -= int(look_up)
     d.polygon([(x+1,y+1),(x+2,y),(x+6,y),(x+7,y+2),(x+7,y+4),(x+1,y+4)],fill=HAT)
     rect(d,(x+1,y+3,x+7,y+4),SHADOW); rect(d,(x-1,y+5,x+9,y+6),MID_BROWN)
     rect(d,(x+2,y+6,x+6,y+9),MID_BROWN); rect(d,(x+3,y+7,x+5,y+9),SKIN_D)
@@ -174,21 +188,22 @@ def back_head(d, x, y):
 
 def climb(i):
     im=new(); d=ImageDraw.Draw(im)
-    # 0 right arm/left leg high; 1 transition; 2 opposite; 3 transition.
-    bob = 1 if i in (1,3) else 0
-    back_head(d,8,1+bob); hip=body(d,8,10+bob,back=True)
+    # Extremes alternate with unmistakably high, outward knees; transitions
+    # cross at mid-reach on different vertical beats.
+    bob = (0, -1, 0, 1)[i]
+    back_head(d,8,1+bob,look_up=i in (0,2)); hip=body(d,8,10+bob,back=True)
     if i == 0:
-        arms=((10,12+bob),(8,8),(8,3)),((15,12+bob),(17,16),(17,20))
-        legs=((11,hip[1]),(8,24),(7,31)),((14,hip[1]),(16,27),(18,31))
+        arms=((10,12+bob),(7,7),(7,1)),((15,12+bob),(18,13),(19,14))
+        legs=((11,hip[1]),(10,26),(9,31)),((14,hip[1]),(19,21),(19,31))
     elif i == 1:
-        arms=((10,12+bob),(8,11),(8,7)),((15,12+bob),(17,13),(17,10))
-        legs=((11,hip[1]),(9,26),(8,31)),((14,hip[1]),(15,25),(16,31))
+        arms=((10,12+bob),(7,10),(7,7)),((15,12+bob),(18,10),(18,7))
+        legs=((11,hip[1]),(7,22),(7,31)),((14,hip[1]),(16,27),(17,31))
     elif i == 2:
-        arms=((10,12+bob),(8,16),(8,20)),((15,12+bob),(17,8),(17,3))
-        legs=((11,hip[1]),(9,27),(7,31)),((14,hip[1]),(17,24),(18,31))
+        arms=((10,12+bob),(5,13),(4,14)),((15,12+bob),(18,7),(18,1))
+        legs=((11,hip[1]),(5,21),(5,31)),((14,hip[1]),(15,26),(16,31))
     else:
-        arms=((10,12+bob),(8,13),(8,10)),((15,12+bob),(17,11),(17,7))
-        legs=((11,hip[1]),(10,25),(8,31)),((14,hip[1]),(16,26),(17,31))
+        arms=((10,12+bob),(7,11),(7,8)),((15,12+bob),(18,11),(18,8))
+        legs=((11,hip[1]),(9,27),(8,31)),((14,hip[1]),(19,23),(19,31))
     arm(d,*arms[0]); arm(d,*arms[1]); leg(d,*legs[0]); leg(d,*legs[1])
     return im
 
@@ -203,14 +218,18 @@ FRAMES = ([(f"run{i}.png",run(i)) for i in range(8)] +
 
 
 def make_preview():
-    """All 21 sprites at exactly 3x; the complete run cycle owns row one."""
-    scale=3; cell_w=78; cell_h=112
-    rows=[FRAMES[:8],FRAMES[8:15],FRAMES[15:]]
-    p=Image.new("RGB",(cell_w*8,cell_h*3),(18,25,12))
+    """All sprites; the complete run cycle owns one 4x inspection row."""
+    run_cell_w=96; run_h=148; cell_w=78; cell_h=112
+    rows=[FRAMES[8:15],FRAMES[15:]]
+    p=Image.new("RGB",(run_cell_w*8,run_h+cell_h*2),(18,25,12))
     d=ImageDraw.Draw(p); font=ImageFont.load_default()
-    bgs=[(36,73,36),(24,24,16),(36,36,0)]
+    d.rectangle((0,0,p.width-1,127),fill=(36,73,36))
+    for col,(name,im) in enumerate(FRAMES[:8]):
+        x=col*run_cell_w; big=im.resize((96,128),Image.Resampling.NEAREST)
+        p.paste(big,(x,0),big); d.text((x+3,132),name[:-4],fill=(219,219,146),font=font)
+    bgs=[(24,24,16),(36,36,0)]
     for row,frames in enumerate(rows):
-        y=row*cell_h; d.rectangle((0,y,p.width-1,y+95),fill=bgs[row])
+        y=run_h+row*cell_h; d.rectangle((0,y,p.width-1,y+95),fill=bgs[row])
         for col,(name,im) in enumerate(frames):
             x=col*cell_w+3; big=im.resize((72,96),Image.Resampling.NEAREST)
             p.paste(big,(x,y),big); d.text((x+2,y+98),name[:-4],fill=(219,219,146),font=font)

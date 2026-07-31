@@ -7,6 +7,15 @@ NAMES = ([f"run{i}.png" for i in range(8)] +
           "jump_fall.png", "land.png", "kneel.png", "swing0.png",
           "swing1.png"] + [f"climb{i}.png" for i in range(4)])
 VALID = {0, 36, 73, 109, 146, 182, 219, 255}
+BOOT_TROUSER = {
+    (36, 73, 36), (73, 73, 36),  # trouser shadow/highlight
+    (73, 36, 0), (109, 73, 36),  # boot shadow/highlight
+}
+RUN_SPREAD = {
+    0: (12, None), 4: (12, None),
+    2: (None, 7), 6: (None, 7),
+    1: (6, 12), 3: (6, 12), 5: (6, 12), 7: (6, 12),
+}
 
 
 def main():
@@ -31,6 +40,18 @@ def main():
         xs = [i % 24 for i,p in enumerate(pixels) if p[3]]
         if xs and max(xs)-min(xs)+1 > 20:
             failures.append(f"{name}: silhouette width {max(xs)-min(xs)+1} exceeds 20")
+        if name.startswith("run"):
+            frame = int(name[3])
+            stride_xs = [x for y in range(26, 32) for x in range(24)
+                         if im.getpixel((x, y))[:3] in BOOT_TROUSER
+                         and im.getpixel((x, y))[3] != 0]
+            spread = max(stride_xs) - min(stride_xs) if stride_xs else -1
+            low, high = RUN_SPREAD[frame]
+            if low is not None and spread < low:
+                failures.append(f"{name}: bottom-six spread {spread}, expected >= {low}")
+            if high is not None and spread > high:
+                failures.append(f"{name}: bottom-six spread {spread}, expected <= {high}")
+            print(f"{name}: bottom-six boot/trouser spread = {spread}px")
         print(f"{name}: 24x32, {len(opaque):2d} opaque colors, feet row occupied")
     if len(union) > 15:
         failures.append(f"shared palette has {len(union)} opaque colors (max 15)")

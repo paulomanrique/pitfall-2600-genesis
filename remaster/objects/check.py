@@ -5,6 +5,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parent
 SIZES = {
     "log0.png": (16, 16), "log1.png": (16, 16),
+    "log2.png": (16, 16), "log3.png": (16, 16),
     "cobra0.png": (16, 16), "cobra1.png": (16, 16),
     "croc0.png": (32, 16), "croc1.png": (32, 16),
     "scorpion0.png": (16, 16), "scorpion1.png": (16, 16),
@@ -56,6 +57,16 @@ def main():
         failures.append("oil left/right edges do not match")
     if not (ROOT / "preview.png").exists():
         failures.append("missing preview.png")
+
+    # Literal directory-wide guarantee: preview and every sprite share the same set.
+    all_png_colors = set()
+    for path in ROOT.glob("*.png"):
+        all_png_colors |= {p[:3] for p in pixels(Image.open(path)) if p[3]}
+    print(f"  all PNG palette: {len(all_png_colors)}/15 colors")
+    if len(all_png_colors) > 15:
+        failures.append(f"all PNG palette has {len(all_png_colors)} colors")
+    if any(channel not in MD for color in all_png_colors for channel in color):
+        failures.append("a PNG contains a non-MD-quantized channel")
 
     if failures:
         print("FAIL")

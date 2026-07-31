@@ -6,8 +6,8 @@ OUT = Path(__file__).resolve().parent
 T = (0, 0, 0, 0)
 P = {
     "black": (0, 0, 0, 255),
-    "oil": (36, 0, 73, 255),
-    "blue": (36, 73, 146, 255),
+    "oil": (36, 0, 36, 255),
+    "blue": (73, 73, 109, 255),
     "bark_dark": (73, 36, 0, 255),
     "bark": (109, 73, 36, 255),
     "tan": (182, 146, 73, 255),
@@ -35,12 +35,17 @@ def save_log(frame):
               fill=P["bark_dark"])
     d.polygon(((4, 5), (11, 4), (14, 7), (12, 12), (5, 13), (2, 10)),
               fill=P["bark"])
-    # Circular cut end with readable growth rings.
+    # Circular cut end; the off-centre ring mark rotates with the roll.
     d.ellipse((8, 5, 14, 12), fill=P["tan"])
-    d.ellipse((9, 6, 13, 11), outline=P["bark_dark"])
-    d.point((11, 8), fill=P["bark"])
+    ring = [((9, 6), (12, 6), (13, 8), (12, 10), (10, 10), (10, 8)),
+            ((10, 6), (12, 7), (12, 10), (10, 11), (9, 9), (11, 8)),
+            ((13, 10), (10, 10), (9, 8), (10, 6), (12, 6), (12, 8)),
+            ((12, 11), (10, 10), (10, 7), (12, 6), (13, 8), (11, 9))][frame]
+    d.line(ring, fill=P["bark_dark"])
     marks = [[(4, 6, 7, 5), (3, 9, 7, 9), (5, 12, 8, 11)],
-             [(5, 5, 5, 8), (3, 10, 7, 11), (8, 4, 9, 7)]][frame]
+             [(5, 5, 5, 8), (3, 10, 7, 11), (8, 4, 9, 7)],
+             [(4, 5, 7, 6), (3, 9, 7, 9), (5, 12, 8, 13)],
+             [(4, 5, 4, 8), (3, 10, 7, 11), (7, 5, 8, 8)]][frame]
     for mark in marks:
         d.line(mark, fill=P["tan"])
     d.line((3, 14, 12, 14), fill=P["black"])
@@ -77,36 +82,30 @@ def save_cobra(frame):
 
 def save_croc(frame):
     im = new((32, 16)); d = ImageDraw.Draw(im)
-    # Low tapered tail/body: the jaws, not the torso, own the silhouette.
-    d.polygon(((0, 13), (4, 11), (8, 9), (12, 8), (15, 7), (18, 8),
-               (21, 7), (24, 9), (25, 13), (21, 15), (4, 15)), fill=P["black"])
-    d.polygon(((2, 13), (7, 11), (11, 10), (14, 9), (17, 9), (19, 8),
-               (22, 9), (24, 11), (23, 13), (5, 14)), fill=P["green_dark"])
-    d.polygon(((6, 12), (11, 10), (17, 10), (21, 9), (23, 11),
-               (21, 13), (8, 13)), fill=P["green"])
-    for x, y in ((10, 9), (14, 8), (18, 8), (21, 9)):
-        d.point((x, y), fill=P["lime"])
-    d.line((8, 13, 21, 13), fill=P["lime"])
-    # Brow and hinge lead into a head that occupies the final 13 pixels.
-    d.polygon(((19, 8), (21, 6), (25, 6), (26, 9), (23, 11)), fill=P["black"])
-    d.polygon(((20, 8), (22, 7), (24, 7), (25, 9), (23, 10)), fill=P["green"])
-    d.point((23, 7), fill=P["yellow"]); d.point((24, 7), fill=P["black"])
+    # Head and short rising neck only, facing left like the mockup.
+    d.polygon(((18, 15), (18, 10), (20, 6), (23, 4), (28, 5), (30, 9),
+               (30, 15)), fill=P["black"])
+    d.polygon(((20, 15), (20, 10), (22, 7), (24, 6), (27, 7), (29, 10),
+               (28, 15)), fill=P["green_dark"])
+    d.polygon(((22, 13), (22, 9), (24, 7), (27, 8), (28, 12), (27, 14)), fill=P["green"])
+    d.line((23, 8, 26, 7), fill=P["lime"])
+    d.point((23, 6), fill=P["yellow"]); d.point((22, 6), fill=P["black"])
     if frame == 0:
-        # Long, flat upper and lower jaws form the original's wide open V.
-        d.polygon(((23, 9), (25, 4), (31, 3), (31, 7), (26, 9)), fill=P["black"])
-        d.polygon(((24, 8), (26, 5), (30, 4), (30, 6), (26, 8)), fill=P["green"])
-        d.line((26, 5, 30, 5), fill=P["lime"]); d.point((30, 4), fill=P["black"])
-        d.polygon(((23, 10), (31, 8), (31, 11), (25, 13)), fill=P["red"])
-        d.polygon(((23, 12), (27, 13), (31, 13), (31, 15), (22, 15)), fill=P["black"])
-        d.polygon(((24, 13), (30, 14), (30, 14), (23, 14)), fill=P["green_dark"])
-        for xy in ((25, 8), (27, 7), (29, 7), (25, 11), (27, 11), (29, 10)):
+        # Huge open V: raised upper jaw and flat lower jaw, both projecting left.
+        d.polygon(((23, 8), (18, 5), (11, 1), (4, 1), (2, 3), (12, 5), (20, 10)), fill=P["black"])
+        d.polygon(((21, 8), (17, 5), (10, 2), (5, 2), (4, 3), (12, 4), (19, 9)), fill=P["green"])
+        d.line((6, 2, 14, 4), fill=P["lime"])
+        d.polygon(((20, 9), (13, 6), (4, 5), (3, 8), (13, 10)), fill=P["red"])
+        d.line((5, 6, 13, 7, 19, 9), fill=P["tan"])
+        d.polygon(((20, 10), (13, 10), (3, 9), (2, 12), (14, 13), (22, 12)), fill=P["black"])
+        d.polygon(((19, 11), (13, 11), (4, 10), (3, 11), (14, 12), (20, 12)), fill=P["green_dark"])
+        for xy in ((6, 5), (9, 6), (12, 7), (15, 8), (5, 9), (9, 9), (13, 10), (17, 10)):
             d.point(xy, fill=P["white"])
     else:
-        d.polygon(((22, 9), (26, 7), (31, 8), (31, 13), (23, 13)), fill=P["black"])
-        d.polygon(((23, 10), (27, 8), (30, 9), (30, 12), (23, 12)), fill=P["green"])
-        d.line((24, 11, 31, 11), fill=P["black"])
-        d.point((26, 10), fill=P["white"]); d.point((29, 10), fill=P["white"])
-        d.point((30, 8), fill=P["black"])
+        d.polygon(((23, 8), (17, 6), (4, 6), (2, 8), (4, 11), (17, 11), (23, 10)), fill=P["black"])
+        d.polygon(((21, 8), (16, 7), (5, 7), (3, 8), (5, 10), (17, 10), (21, 9)), fill=P["green"])
+        d.line((4, 9, 18, 9), fill=P["black"])
+        for xy in ((7, 8), (11, 8), (15, 8)): d.point(xy, fill=P["white"])
     # Bottom row is explicitly the waterline.
     d.line((0, 15, 7, 15), fill=P["blue"]); d.line((9, 15, 31, 15), fill=P["blue"])
     d.point((8, 15), fill=P["white"])
@@ -116,40 +115,42 @@ def save_croc(frame):
 def save_scorpion(frame):
     im = new((16, 16)); d = ImageDraw.Draw(im)
     pale, hi, shade = P["silver"], P["white"], P["grey"]
-    # Alternating spindly legs beneath a low, segmented side-view body.
-    legs = [[(5, 11, 2, 14), (7, 12, 5, 15), (9, 12, 11, 15)],
-            [(5, 12, 3, 15), (7, 11, 5, 14), (9, 12, 12, 14)]][frame]
-    for seg in legs:
-        d.line(seg, fill=pale); d.point((seg[2], seg[3]), fill=hi)
-    d.polygon(((3, 9), (5, 8), (10, 8), (12, 10), (10, 12), (5, 12)), fill=P["black"])
-    d.line((4, 10, 6, 9, 8, 10, 10, 9, 11, 10), fill=pale, width=2)
-    d.point((6, 10), fill=hi); d.point((9, 10), fill=shade)
-    # Forward arm and two-pronged pincer face right.
-    d.line((10, 9, 13, 8), fill=pale, width=2)
-    d.line((13, 8, 15, 7), fill=hi); d.line((13, 8, 15, 10), fill=pale)
-    # Heavy pearl-like tail curls up and over the back to a leftward stinger.
-    tail = ([(9, 8), (11, 6), (11, 4), (9, 2), (6, 2), (4, 4)] if frame == 0 else
-            [(9, 8), (12, 6), (12, 4), (10, 2), (7, 1), (5, 3)])
-    d.line(tail, fill=P["black"], width=3); d.line(tail, fill=pale, width=1)
-    for x, y in tail[1:-1]: d.point((x, y), fill=hi)
-    sx, sy = tail[-1]
-    d.polygon(((sx, sy), (sx - 3, sy), (sx - 1, sy + 2)), fill=hi)
-    d.line((2, 15, 12, 15), fill=shade)
+    shift = frame
+    # Small bone heap and curled vertebra tail beneath the oversized skull.
+    d.line((1 + shift, 14, 4 + shift, 12, 7 + shift, 14, 10 + shift, 12), fill=P["black"], width=3)
+    d.line((1 + shift, 14, 4 + shift, 12, 7 + shift, 14, 10 + shift, 12), fill=pale)
+    d.ellipse((2 + shift, 11, 4 + shift, 13), fill=hi)
+    d.line((9, 13, 12, 11, 13, 8, 12, 6), fill=P["black"], width=3)
+    d.line((9, 13, 12, 11, 13, 8, 12, 6), fill=pale)
+    # Skull dome, huge socket, snout and jaw.
+    d.polygon(((5, 3), (7, 1), (12, 1), (15, 4), (14, 8), (11, 10),
+               (6, 9), (4, 6)), fill=P["black"])
+    d.polygon(((6, 3), (8, 2), (11, 2), (14, 4), (13, 7), (11, 9),
+               (7, 8), (5, 6)), fill=pale)
+    d.polygon(((9, 3), (12, 3), (13, 5), (12, 7), (9, 7), (8, 5)), fill=P["black"])
+    d.point((6, 4), fill=hi); d.point((7, 3), fill=hi); d.point((7, 7), fill=shade)
+    d.polygon(((7, 8), (11, 8), (12, 10 + frame), (9, 11 + frame), (6, 10)), fill=P["black"])
+    d.line((7, 9, 10, 9, 11, 10 + frame), fill=pale)
+    d.point((8, 10), fill=hi); d.point((10, 10), fill=shade)
+    d.line((0, 15, 14, 15), fill=shade)
     im.save(OUT / f"scorpion{frame}.png")
 
 
 def save_moneybag():
     im = new((16, 16)); d = ImageDraw.Draw(im)
     d.polygon(((6, 2), (10, 2), (9, 5), (13, 9), (12, 14),
-               (3, 14), (2, 10), (6, 5)), fill=P["black"])
+               (3, 14), (2, 10), (6, 5)), fill=P["bark_dark"])
     d.polygon(((6, 5), (10, 5), (12, 9), (11, 13), (4, 13),
-               (3, 10)), fill=P["grey"])
-    d.line((5, 4, 11, 4), fill=P["gold"])
+               (3, 10)), fill=P["gold"])
+    d.polygon(((4, 9), (6, 6), (10, 6), (12, 10), (10, 13), (5, 13)), fill=P["yellow"])
+    d.line((5, 4, 11, 4), fill=P["yellow"])
     # Tiny but unambiguous dollar glyph.
-    d.line((8, 7, 8, 12), fill=P["silver"])
-    d.line((6, 8, 10, 8, 10, 10, 6, 10, 6, 12, 10, 12), fill=P["silver"])
-    for x in (2, 5, 9, 13):
+    d.line((8, 7, 8, 12), fill=P["bark_dark"])
+    d.line((6, 8, 10, 8, 10, 10, 6, 10, 6, 12, 10, 12), fill=P["bark_dark"])
+    for x in (1, 5, 12):
         d.ellipse((x, 13, x + 2, 15), fill=P["gold"], outline=P["bark_dark"])
+    d.point((1, 7), fill=P["yellow"]); d.line((1, 6, 1, 8), fill=P["yellow"])
+    d.line((0, 7, 2, 7), fill=P["yellow"]); d.point((14, 5), fill=P["yellow"])
     im.save(OUT / "moneybag.png")
 
 
@@ -186,17 +187,13 @@ def save_ring():
 
 def save_oil():
     im = new((32, 16), opaque=True); d = ImageDraw.Draw(im)
-    # Every edge-crossing streak is explicitly continued at the other edge.
-    for seg in ((0, 4, 6, 4), (26, 4, 31, 4), (0, 11, 3, 11),
-                (25, 11, 31, 11)):
-        d.line(seg, fill=P["oil"])
-    for seg in ((3, 7, 13, 7), (8, 8, 18, 8), (18, 3, 25, 3),
-                (15, 12, 24, 12)):
-        d.line(seg, fill=P["blue"])
-    d.point((6, 6), fill=P["oil"]); d.point((19, 4), fill=P["white"])
-    d.ellipse((10, 2, 12, 4), outline=P["blue"])
-    d.point((11, 1), fill=P["oil"])
-    d.ellipse((27, 7, 29, 9), outline=P["oil"])
+    d.line((0, 0, 31, 0), fill=P["oil"]); d.line((0, 15, 31, 15), fill=P["oil"])
+    # Connected, smooth wavy sheen bands rather than dotted dashes.
+    d.line((0, 5, 4, 4, 8, 5, 12, 7, 16, 7, 20, 5, 24, 4, 28, 5, 31, 5), fill=P["oil"], width=2)
+    d.line((0, 11, 4, 12, 8, 11, 12, 9, 17, 9, 21, 11, 26, 12, 31, 11), fill=P["blue"], width=2)
+    d.ellipse((9, 2, 12, 5), outline=P["blue"])
+    d.ellipse((25, 7, 28, 10), outline=P["oil"])
+    d.point((11, 2), fill=P["white"])
     # Seal boundary pixels so direct side-by-side repetition has no seam.
     px = im.load()
     for y in range(im.height):
@@ -207,37 +204,45 @@ def save_oil():
 def save_preview():
     # Each row is Atari silhouette (left) versus remastered sprite (right), both 4x.
     scale = 4
-    names = ["cobra0.png", "cobra1.png", "croc0.png", "croc1.png",
-             "scorpion0.png", "scorpion1.png", "ring.png"]
-    crops = [(10, 16, 58, 100), (68, 16, 116, 100),
-             (242, 22, 290, 76), (300, 40, 348, 76),
-             (126, 40, 174, 106), (184, 46, 232, 106),
-             (364, 28, 394, 94)]
-    original_path = OUT.parent.parent / "out" / "original_shapes.png"
-    original = Image.open(original_path).convert("RGBA")
-    canvas = Image.new("RGBA", (288, 560), (40, 40, 60, 255))
+    rows = [("croc0.png", "ref_crocs.png"), ("croc1.png", "ref_crocs.png"),
+            ("scorpion0.png", "ref_skull.png"), ("scorpion1.png", "ref_skull.png"),
+            ("moneybag.png", "ref_gold.png"), ("log0.png", None), ("log1.png", None),
+            ("log2.png", None), ("log3.png", None), ("oil.png", None)]
+    canvas = Image.new("RGBA", (720, len(rows) * 76), (36, 36, 36, 255))
     d = ImageDraw.Draw(canvas)
-    for row, (name, box) in enumerate(zip(names, crops)):
-        y = row * 80 + 8
-        ref = original.crop(box)
-        ref = ref.resize((ref.width * 2 // 3, ref.height * 2 // 3), Image.Resampling.NEAREST)
-        canvas.alpha_composite(ref, (8, y + (64 - ref.height) // 2))
-        d.line((140, y, 140, y + 63), fill=P["grey"])
+    for row, (name, ref_name) in enumerate(rows):
+        y = row * 76 + 6
+        if ref_name:
+            ref = Image.open(OUT.parent.parent / "out" / ref_name).convert("RGBA")
+            ref.thumbnail((520, 64), Image.Resampling.NEAREST)
+            canvas.alpha_composite(ref, (4, y + (64-ref.height)//2))
+        d.line((540, y, 540, y + 63), fill=P["grey"])
         src = Image.open(OUT / name).convert("RGBA")
         src = src.resize((src.width * scale, src.height * scale), Image.Resampling.NEAREST)
-        canvas.alpha_composite(src, (152, y))
-    canvas.save(OUT / "preview.png")
+        canvas.alpha_composite(src, (560, y))
+    # The preview itself also obeys the pack palette, including its reference crops.
+    palette = [color[:3] for color in P.values()]
+    rgb = canvas.convert("RGB")
+    quantized = Image.new("RGBA", rgb.size, P["black"])
+    src_px, dst_px = rgb.load(), quantized.load()
+    for y in range(rgb.height):
+        for x in range(rgb.width):
+            r, g, b = src_px[x, y]
+            nearest = min(palette, key=lambda c: (r-c[0])**2 + (g-c[1])**2 + (b-c[2])**2)
+            dst_px[x, y] = (*nearest, 255)
+    quantized.save(OUT / "preview.png")
 
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
+    for frame in range(4): save_log(frame)
     for frame in range(2):
-        save_log(frame); save_cobra(frame); save_croc(frame); save_scorpion(frame)
+        save_cobra(frame); save_croc(frame); save_scorpion(frame)
     save_moneybag()
     save_bars("silverbar.png", "silver", "white")
     save_bars("goldbar.png", "gold", "yellow")
     save_ring(); save_oil(); save_preview()
-    print("Generated 13 sprites, oil texture, and preview.png")
+    print("Generated 15 sprites, oil texture, and preview.png")
 
 
 if __name__ == "__main__":

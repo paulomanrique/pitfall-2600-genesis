@@ -343,13 +343,24 @@ void render_frame(void)
 
     /* ground object copies (priority bit: they ride above the water band) */
     if (dispFrameId != OF_NONE) {
-        s16 top = anchor_top(OBJ_TOP + 15 + (logShift ? 1 : 0), 16);
+        u16 objTile = TILEA(objFrameTile[dispFrameId]);
+        u8 objPal = PAL2, objH = 16, objSize = SPRITE_SIZE(2, 2);
+#if PROPS
+        if (dispFrameId == OF_FIRE0 || dispFrameId == OF_FIRE1) {
+            /* living campfire: 4-frame 16x24 animation on the props palette
+             * (collision still uses the logic fire mask) */
+            objTile = TILEA(GT_FIREV + ((frameCnt >> 2) & 3) * 6);
+            objPal = PAL3;
+            objH = 24;
+            objSize = SPRITE_SIZE(2, 3);
+        }
+#endif
+        s16 top = anchor_top(OBJ_TOP + 15 + (logShift ? 1 : 0), objH);
         const u8 *offs = copyOffs[nusize1 < 7 ? nusize1 : 0];
         for (u8 i = 0; i < 3 && offs[i] != 0xFF; i++) {
             VDP_setSpriteFull(si, HWX(MDX((u8)(xPosObject + offs[i]) + SPR_XOFS)),
-                              HWY(top), SPRITE_SIZE(2, 2),
-                              TILE_ATTR_FULL(PAL2, 1, 0, 0,
-                                             TILEA(objFrameTile[dispFrameId])),
+                              HWY(top), objSize,
+                              TILE_ATTR_FULL(objPal, 1, 0, 0, objTile),
                               si + 1);
             si++;
         }
@@ -358,6 +369,15 @@ void render_frame(void)
     /* underground: brick wall (ladder rooms) or scorpion */
     if (wallInScene) {
         s16 bot = yMapTab[WALL_TOP + 31];        /* floor-anchored */
+#if PROPS
+        for (u8 k = 0; k < 2; k++) {             /* two 16x32 mockup-style segments */
+            VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)),
+                              HWY(bot - 32 * (2 - k) + 1), SPRITE_SIZE(2, 4),
+                              TILE_ATTR_FULL(PAL3, 1, 0, 0, TILEA(GT_WALLV)),
+                              si + 1);
+            si++;
+        }
+#else
         for (u8 k = 0; k < 4; k++) {
             VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)),
                               HWY(bot - 16 * (4 - k) + 1), SPRITE_SIZE(2, 2),
@@ -365,6 +385,7 @@ void render_frame(void)
                               si + 1);
             si++;
         }
+#endif
     } else {
         s16 top = anchor_top(SCORP_TOP + 15, 16);
         VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)), HWY(top),

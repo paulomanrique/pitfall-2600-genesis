@@ -626,6 +626,90 @@ def main():
     # HUD glyphs sit on the DARK canopy green: the kernel leaves PF=$ff in
     # the leaves color through vblank and the score area, so the canopy
     # visually extends to the top of the screen
+    # ---- props pack: HUD font (PAL0 white/grey/black), animated campfire,
+    # brick wall and lives hat icon on PAL3 (their own shared palette)
+    PROPS_FILES = ["font", "fire0", "fire1", "fire2", "fire3", "wall", "hat"]
+    pr_dir = REPO / "remaster" / "props"
+    props_mode = bgskin_mode and all((pr_dir / f"{f}.png").exists() for f in PROPS_FILES)
+    defines["PROPS"] = 1 if props_mode else 0
+    pal3_words = None
+    if props_mode:
+        from PIL import Image as _Im2
+        def load_rgba(name):
+            im = _Im2.open(pr_dir / f"{name}.png").convert("RGBA")
+            return im.size, list(im.getdata())
+        # shared PAL3 from fire+wall+hat
+        p3 = []
+        srcs = {}
+        for f in PROPS_FILES[1:]:
+            srcs[f] = load_rgba(f)
+            for c in srcs[f][1]:
+                if c[3] >= 128:
+                    c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
+                    if c9 not in p3:
+                        p3.append(c9)
+        assert len(p3) <= 15, f"props palette has {len(p3)} colors"
+        pal3_words = [0] + [((b << 9) | (g_ << 5) | (r << 1)) for r, g_, b in p3]
+
+        def png_tiles_cm(name, wt, ht):
+            """column-major sprite tiles from a props png, PAL3 indexes"""
+            (w, h), d = srcs[name]
+            first2 = tiles.count
+            for colt in range(wt):
+                for rowt in range(ht):
+                    px = []
+                    for y in range(8):
+                        row = []
+                        for x in range(8):
+                            c = d[(rowt*8+y)*w + colt*8+x]
+                            if c[3] < 128:
+                                row.append(0)
+                            else:
+                                c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
+                                row.append(p3.index(c9) + 1)
+                        px.append(row)
+                    tiles.add_tile(px)
+            return first2
+        defines["GT_FIREV"] = png_tiles_cm("fire0", 2, 3)
+        for f in ("fire1", "fire2", "fire3"):
+            png_tiles_cm(f, 2, 3)
+        defines["GT_WALLV"] = png_tiles_cm("wall", 2, 4)
+        defines["GT_HATICON"] = tiles.count   # 2x2 map cells, row-major
+        (hw, hh), hd = srcs["hat"]
+        for rowt in range(2):
+            for colt in range(2):
+                px = []
+                for y in range(8):
+                    row = []
+                    for x in range(8):
+                        c = hd[(rowt*8+y)*hw + colt*8+x]
+                        if c[3] < 128:
+                            row.append(0)
+                        else:
+                            c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
+                            row.append(p3.index(c9) + 1)
+                    px.append(row)
+                tiles.add_tile(px)
+        # HUD font: 12 glyphs of 8x16 -> 2 tiles each (top, bottom), PAL0
+        # indexes: black=1, grey=14, white=15 of the skin palette
+        (fw, fh), fd = load_rgba("font")
+        FONT_MAP = {(0,0,0): 1, (3,3,3): 14, (7,7,7): 15}
+        defines["GT_FONT"] = tiles.count
+        for gi in range(12):
+            for half in range(2):
+                px = []
+                for y in range(8):
+                    row = []
+                    for x in range(8):
+                        c = fd[(half*8+y)*fw + gi*8+x]
+                        if c[3] < 128:
+                            row.append(0)
+                        else:
+                            c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
+                            row.append(FONT_MAP.get(c9, 15))
+                    px.append(row)
+                tiles.add_tile(px)
+
     hud_fg = 15 if bgskin_mode else BG["text"]   # white in the skin palette
     hud_bg = 2 if bgskin_mode else BG["leaves"]  # deep forest green
     digit_names = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven",
@@ -781,6 +865,9 @@ extern const u8  objPatR[17][16];
         if pal0_words:                       # remaster: PAL0 from the bg skin
             for i, w in enumerate(pal0_words):
                 pal[i] = w
+        if pal3_words:                       # remaster: PAL3 for the props
+            for i, w in enumerate(pal3_words):
+                pal[48 + i] = w
         c.write("const u16 pal_full[64] = { " + ", ".join(f"0x{v:04x}" for v in pal) + " };\n\n")
         c.write(c_bytes("jumpTab", jumpTab, "s8").replace("const s8", "const s8 "))
         c.write(c_bytes("holeBoundsTab", holeB))

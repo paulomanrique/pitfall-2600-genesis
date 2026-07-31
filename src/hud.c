@@ -28,6 +28,36 @@ static void put_glyph(u8 slot, u8 row0, u16 tileBase)
     render_set_cell(row0, x + 1, TILE_ATTR_FULL(PAL0, 1, 0, 0, TILE_USER_INDEX + tileBase + 1));
 }
 
+#if PROPS
+/* font glyph: 8x16 = one column over two rows; d = 0..9, 10=':', 11=' ' */
+static void put_font(u8 col, u8 row0, u8 d)
+{
+    render_set_cell(row0,     col, TILE_ATTR_FULL(PAL0, 1, 0, 0,
+                                   TILE_USER_INDEX + GT_FONT + d * 2));
+    render_set_cell(row0 + 1, col, TILE_ATTR_FULL(PAL0, 1, 0, 0,
+                                   TILE_USER_INDEX + GT_FONT + d * 2 + 1));
+}
+
+static void put_canopy_cell(u8 row, u8 col)   /* restore background cell */
+{
+    render_set_cell(row, col, TILE_ATTR_FULL(PAL0, 1, 0, 0,
+                    TILE_USER_INDEX + GT_CANOPYT + (row & 3) * 4 + (col & 3)));
+}
+
+static void put_hat(u8 col, u8 row0, u8 on)
+{
+    for (u8 r = 0; r < 2; r++)
+        for (u8 c = 0; c < 2; c++) {
+            if (on)
+                render_set_cell(row0 + r, col + c,
+                    TILE_ATTR_FULL(PAL3, 1, 0, 0,
+                                   TILE_USER_INDEX + GT_HATICON + r * 2 + c));
+            else
+                put_canopy_cell(row0 + r, col + c);
+        }
+}
+#endif
+
 void hud_init(void)
 {
     dTile[0] = GT_ZERO;  dTile[1] = GT_ONE;   dTile[2] = GT_TWO;
@@ -50,12 +80,27 @@ static void draw_score(void)
             blank = 0;
             t = d[i];
         }
+#if PROPS
+        put_font(4 + i, 0, t);
+#else
         put_glyph(i, 0, dTile[t]);
+#endif
     }
 }
 
 static void draw_timer(void)
 {
+#if PROPS
+    /* reserve lives as hat icons, then M:SS in the outline font */
+    u8 hats = (livesPat == 0xA0) ? 2 : (livesPat == 0x80) ? 1 : 0;
+    put_hat(4, 2, hats >= 1);
+    put_hat(6, 2, hats >= 2);
+    put_font(9, 2,  (timerHi >> 4) ? (timerHi >> 4) : 11);
+    put_font(10, 2, timerHi & 15);
+    put_font(11, 2, 10);                 /* colon */
+    put_font(12, 2, timerMed >> 4);
+    put_font(13, 2, timerMed & 15);
+#else
     u16 lv = (livesPat == 0xA0) ? GT_LIVES2 :
              (livesPat == 0x80) ? GT_LIVES1 : GT_LIVES0;
     put_glyph(0, 2, lv);
@@ -64,6 +109,7 @@ static void draw_timer(void)
     put_glyph(3, 2, dTile[10]);          /* colon */
     put_glyph(4, 2, dTile[timerMed >> 4]);
     put_glyph(5, 2, dTile[timerMed & 15]);
+#endif
 }
 
 void hud_frame(void)

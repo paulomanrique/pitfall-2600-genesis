@@ -5,21 +5,25 @@ OUT = Path(__file__).resolve().parent
 S = 8
 T = (0, 0, 0, 0)
 INK = (36, 36, 0, 255)
-HAIR_D = (73, 36, 0, 255)
-HAIR = (109, 73, 0, 255)
-BOOT = (146, 109, 36, 255)
-SKIN_D = (109, 73, 36, 255)
+BROWN_D = (73, 36, 0, 255)
+BROWN = (109, 73, 36, 255)
+BROWN_H = (146, 109, 36, 255)
+LEATHER = (146, 73, 36, 255)
+LEATHER_H = (182, 109, 36, 255)
+KHAKI_D = (109, 109, 36, 255)
+KHAKI = (182, 182, 109, 255)
+KHAKI_H = (219, 219, 146, 255)
+SKIN_D = LEATHER
 SKIN = (219, 146, 109, 255)
 SKIN_H = (255, 182, 146, 255)
-SHIRT_D = (36, 73, 36, 255)
-SHIRT = (73, 219, 36, 255)
-SHIRT_H = (109, 255, 73, 255)
-PANTS_D = (0, 36, 0, 255)
-PANTS = (73, 109, 36, 255)
-GOLD = (219, 146, 0, 255)
+PANTS_D = INK
+PANTS = (73, 73, 36, 255)
+BOOT = BROWN_D
+BOOT_H = (109, 73, 0, 255)
+STRAP = (219, 146, 36, 255)
 WHITE = (255, 255, 255, 255)
-PALETTE = [INK, HAIR_D, HAIR, BOOT, SKIN_D, SKIN, SKIN_H, SHIRT_D,
-           SHIRT, SHIRT_H, PANTS_D, PANTS, GOLD, WHITE]
+PALETTE = [INK, BROWN_D, BROWN, BROWN_H, LEATHER, LEATHER_H, KHAKI_D,
+           KHAKI, KHAKI_H, SKIN, SKIN_H, PANTS, BOOT_H, STRAP, WHITE]
 
 NAMES = ([f"run{i}.png" for i in range(8)] +
          ["stand0.png", "stand1.png", "jump_rise.png", "jump_apex.png",
@@ -31,33 +35,40 @@ def rect(d, xy, c): d.rectangle(xy, fill=c)
 def line(d, pts, c, w=1): d.line(pts, fill=c, width=w)
 
 
-def head(d, x, y, hair=0, blink=False):
-    # The familiar swept hair, clean face, single bright eye.
-    rect(d, (x + 1 - hair, y, x + 6, y + 1), HAIR_D)
-    rect(d, (x - hair, y + 2, x + 2, y + 5), HAIR)
-    if hair:
-        rect(d, (x - 2, y + 3, x - 1, y + 4), HAIR_D)
-    rect(d, (x + 2, y + 2, x + 6, y + 6), SKIN)
-    rect(d, (x + 3, y + 2, x + 6, y + 3), SKIN_H)
-    rect(d, (x + 6, y + 4, x + 7, y + 5), SKIN)
-    rect(d, (x + 5, y + 3, x + 6, y + 3), INK if blink else WHITE)
+def head(d, x, y, hat_tilt=0, blink=False):
+    # Compact fedora: indented crown, contrasting band and a silhouette brim.
+    rect(d, (x + 1, y, x + 5, y), BROWN_H)
+    rect(d, (x, y + 1, x + 6, y + 2), BROWN)
+    rect(d, (x + 1, y + 1, x + 2, y + 1), BROWN_H)
+    rect(d, (x, y + 2, x + 6, y + 2), BROWN_D)
+    rect(d, (x - 1 - hat_tilt, y + 3, x + 8, y + 3), BROWN_D)
+    rect(d, (x + 1, y + 4, x + 2, y + 7), BROWN)
+    rect(d, (x + 2, y + 4, x + 6, y + 8), SKIN)
+    rect(d, (x + 3, y + 4, x + 6, y + 5), SKIN_H)
+    rect(d, (x + 6, y + 6, x + 7, y + 7), SKIN)
+    rect(d, (x + 5, y + 5, x + 6, y + 5), INK if blink else WHITE)
     if not blink:
-        rect(d, (x + 6, y + 3, x + 6, y + 3), INK)
-    rect(d, (x + 4, y + 6, x + 6, y + 6), SKIN_D)
+        rect(d, (x + 6, y + 5, x + 6, y + 5), INK)
+    rect(d, (x + 4, y + 8, x + 6, y + 8), SKIN_D)
 
 
 def torso(d, x, y, lean=0, short=0):
     bottom = y + 7 - short
     d.polygon([(x + 1, y), (x + 6, y + lean), (x + 7, bottom + lean),
-               (x + 1, bottom)], fill=SHIRT)
-    line(d, [(x + 1, y + 1), (x + 1, bottom)], SHIRT_D)
-    rect(d, (x + 5, y + 1 + lean, x + 6, bottom - 3 + lean), SHIRT_H)
-    line(d, [(x + 1, bottom), (x + 7, bottom + lean)], GOLD)
+               (x + 1, bottom)], fill=LEATHER)
+    line(d, [(x + 1, y + 1), (x + 1, bottom)], BROWN_D)
+    rect(d, (x + 3, y + 1, x + 5, bottom - 1), KHAKI)
+    rect(d, (x + 4, y + 1, x + 5, y + 2), KHAKI_H)
+    line(d, [(x + 2, y), (x + 6, bottom - 1 + lean)], STRAP)
+    rect(d, (x + 6, y + 2 + lean, x + 6, bottom - 2 + lean), LEATHER_H)
+    line(d, [(x + 1, bottom), (x + 7, bottom + lean)], BROWN_H)
 
 
 def arm(d, pts):
-    line(d, [(x, y + 1) for x, y in pts], SKIN_D, 3)
-    line(d, pts, SKIN, 2)
+    line(d, [(x, y + 1) for x, y in pts], BROWN_D, 3)
+    line(d, pts, LEATHER, 2)
+    if len(pts) > 1:
+        line(d, [pts[-2], pts[-1]], SKIN_D, 2)
     x, y = pts[-1]
     rect(d, (x, y, x + 1, y + 1), SKIN_H)
 
@@ -66,8 +77,8 @@ def leg(d, pts, foot=0):
     line(d, [(x, y + 1) for x, y in pts], PANTS_D, 4)
     line(d, pts, PANTS, 3)
     x, y = pts[-1]
-    line(d, [(x - 1, y), (x + 2 + foot, y)], HAIR_D, 2)
-    rect(d, (x, y, x + 2 + foot, y), BOOT)
+    line(d, [(x - 1, y), (x + 2 + foot, y)], BROWN_D, 2)
+    rect(d, (x, y, x + 2 + foot, y), BOOT_H)
 
 
 def canvas():

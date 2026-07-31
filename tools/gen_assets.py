@@ -498,15 +498,142 @@ def main():
     defines["GT_LADDER_RF"] = ladder_tile(True, True)
 
     # ---- HUD digits (16x16, text on green) + colon + space + lives bars
+    # ---- remaster background skin: textures from remaster/bgskin/ replace
+    # the flat band tiles (render switches on the BGSKIN define). The skin
+    # palette REPLACES PAL0; digit glyphs are baked accordingly below.
+    BGSKIN_FILES = ["bg_forest", "canopy_fill", "trunk", "dirt_top",
+                    "dirt_strata", "water", "ceiling", "cave_fill",
+                    "cave_floor", "ladder"]
+    bg_dir = REPO / "remaster" / "bgskin"
+    bgskin_mode = all((bg_dir / f"{f}.png").exists() for f in BGSKIN_FILES)
+    defines["BGSKIN"] = 1 if bgskin_mode else 0
+    pal0_words = None
+    if bgskin_mode:
+        from PIL import Image as _Im
+        SKIN9 = [(0,0,0),(0,1,0),(1,2,1),(2,3,2),(2,4,2),(3,4,0),(2,1,0),
+                 (3,2,0),(4,3,0),(4,4,1),(5,5,1),(1,2,3),(1,3,4),(3,3,3),(7,7,7)]
+        pal0_words = [0] + [((b << 9) | (g_ << 5) | (r << 1)) for r, g_, b in SKIN9]
+        tex = {}
+        for f in BGSKIN_FILES:
+            im = _Im.open(bg_dir / f"{f}.png").convert("RGBA")
+            tex[f] = (im.size, list(im.getdata()))
+
+        def tpx(name, x, y):
+            (w, h), d = tex[name]
+            c = d[(y % h) * w + (x % w)]
+            if c[3] < 128:
+                return 0
+            c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
+            return SKIN9.index(c9) + 1
+
+        def emit_region(name, x0, y0):
+            """one 8x8 tile sampled from a texture at (x0,y0)"""
+            return tiles.add_tile([[tpx(name, x0+x, y0+y) for x in range(8)]
+                                   for y in range(8)])
+
+        # forest backdrop: 40x9 tiles (320x72) for plane B rows 6-14
+        defines["GT_FOREST"] = tiles.count
+        for r in range(9):
+            for c in range(40):
+                emit_region("bg_forest", c*8, r*8)
+        # canopy fill 4x4
+        defines["GT_CANOPYT"] = tiles.count
+        for r in range(4):
+            for c in range(4):
+                emit_region("canopy_fill", c*8, r*8)
+        # scallop edges from the canopy texture (transparent / trunk-backed)
+        def scallop_tex(bgname):
+            first2 = tiles.count
+            for mask in range(16):
+                for half in range(2):
+                    px = []
+                    for i in range(8):
+                        y = half*8 + i
+                        row = []
+                        for x in range(8):
+                            if (mask >> (y // 4)) & 1:
+                                row.append(tpx("canopy_fill", x, y))
+                            elif bgname:
+                                row.append(tpx(bgname, x, y))
+                            else:
+                                row.append(0)
+                        px.append(row)
+                    tiles.add_tile(px)
+            return first2
+        defines["GT_SCALLOPT"] = scallop_tex(None)
+        defines["GT_SCALLOPT_WOOD"] = scallop_tex("trunk")
+        # trunk column: 6 tiles
+        defines["GT_TRUNKT"] = tiles.count
+        for r in range(6):
+            emit_region("trunk", 0, r*8)
+        # dirt band (4x2), strata row, ceiling fade row
+        defines["GT_DIRT_T"] = tiles.count
+        for r in range(2):
+            for c in range(4):
+                emit_region("dirt_top", c*8, r*8)
+        defines["GT_STRATA"] = tiles.count
+        for c in range(4):
+            emit_region("dirt_strata", c*8, 0)
+        defines["GT_CEILF"] = tiles.count
+        for c in range(4):
+            emit_region("ceiling", c*8, 8)
+        # water (4x2), cave fill (4x4), floor composites, ladder (2x2)
+        defines["GT_WATERT"] = tiles.count
+        for r in range(2):
+            for c in range(4):
+                emit_region("water", c*8, r*8)
+        defines["GT_CAVET"] = tiles.count
+        for r in range(4):
+            for c in range(4):
+                emit_region("cave_fill", c*8, r*8)
+        defines["GT_FLOORA"] = tiles.count   # 6 cave lines + floor rows 0-1
+        for c in range(4):
+            tiles.add_tile([[tpx("cave_fill", c*8+x, y) for x in range(8)] for y in range(6)] +
+                           [[tpx("cave_floor", c*8+x, y-6) for x in range(8)] for y in range(6, 8)])
+        defines["GT_FLOORB"] = tiles.count   # floor rows 2-7 + 2 black lines
+        for c in range(4):
+            tiles.add_tile([[tpx("cave_floor", c*8+x, y+2) for x in range(8)] for y in range(6)] +
+                           [[1]*8, [1]*8])
+        defines["GT_LADDERT"] = tiles.count
+        for r in range(2):
+            for c in range(2):
+                emit_region("ladder", c*8, r*8)
+        # composed split tiles: dirt over water/black and the reverse.
+        # band-line-correct: row15 covers texture lines 0-7, row16 lines 8-15
+        def split_tex(kind, top):
+            first2 = tiles.count
+            for k in range(1, 8):
+                px = []
+                for y in range(8):
+                    line = y if top else y + 8
+                    dirt_side = (y < k) if top else (y >= k)
+                    row = []
+                    for x in range(8):
+                        if dirt_side:
+                            row.append(tpx("dirt_top", x, line))
+                        elif kind == "water":
+                            row.append(tpx("water", x, line))
+                        else:
+                            row.append(tpx("cave_fill", x, line))
+                    px.append(row)
+                tiles.add_tile(px)
+            return first2
+        defines["GT_SPLITW_TOP"] = split_tex("water", True)
+        defines["GT_SPLITW_BOT"] = split_tex("water", False)
+        defines["GT_SPLITK_TOP"] = split_tex("black", True)
+        defines["GT_SPLITK_BOT"] = split_tex("black", False)
+
     # HUD glyphs sit on the DARK canopy green: the kernel leaves PF=$ff in
     # the leaves color through vblank and the score area, so the canopy
     # visually extends to the top of the screen
+    hud_fg = 15 if bgskin_mode else BG["text"]   # white in the skin palette
+    hud_bg = 2 if bgskin_mode else BG["leaves"]  # deep forest green
     digit_names = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven",
                    "Eight", "Nine", "DoublePoint", "Space"]
     for n in digit_names:
-        defines[f"GT_{n.upper()}"] = glyph_tiles(tiles, g(n, 8), BG["text"], BG["leaves"])
+        defines[f"GT_{n.upper()}"] = glyph_tiles(tiles, g(n, 8), hud_fg, hud_bg)
     for lives, pat in [("GT_LIVES2", 0xA0), ("GT_LIVES1", 0x80), ("GT_LIVES0", 0x00)]:
-        defines[lives] = glyph_tiles(tiles, bytes([pat] * 8), BG["text"], BG["leaves"])
+        defines[lives] = glyph_tiles(tiles, bytes([pat] * 8), hud_fg, hud_bg)
 
     # ---- copyright bytes: 8 zero-pad (window can read before CopyRight0) + 96
     cr = bytes(8) + g("CopyRight0", 96)
@@ -651,6 +778,9 @@ extern const u8  objPatR[17][16];
         if pal1_words:                       # remaster: PAL1 from the PNG set
             for i, w in enumerate(pal1_words):
                 pal[16 + i] = w
+        if pal0_words:                       # remaster: PAL0 from the bg skin
+            for i, w in enumerate(pal0_words):
+                pal[i] = w
         c.write("const u16 pal_full[64] = { " + ", ".join(f"0x{v:04x}" for v in pal) + " };\n\n")
         c.write(c_bytes("jumpTab", jumpTab, "s8").replace("const s8", "const s8 "))
         c.write(c_bytes("holeBoundsTab", holeB))

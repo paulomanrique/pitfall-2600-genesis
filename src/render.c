@@ -97,21 +97,39 @@ static u8 pf2ColBit(u8 pat, u8 col)   /* col 12..27 -> PF2 bit (mirrored) */
 static void update_pit_rows(void)
 {
     for (u8 c = 0; c < 40; c++) {
+#if BGSKIN
+        u16 t15 = A_BG(GT_DIRT_T + (c & 3));
+        u16 t16 = A_BG(GT_DIRT_T + 4 + (c & 3));
+        u16 t17 = A_BG(GT_STRATA + (c & 3));
+        u16 t18 = A_BG(GT_CEILF + (c & 3));
+#else
         u16 t15 = A_BG(GT_SOL_DIRT), t16 = A_BG(GT_SOL_DIRT);
         u16 t17 = A_BG(GT_SOL_BROWN);
         u16 t18 = A_BG(GT_SPLIT_BROWN_BLACK_TOP + 3);   /* 4 brown lines */
+#endif
         if (c >= 12 && c <= 27) {
             /* dirt upper row: pad line + K5 pattern (pit widens downward) */
             u8 k = 1;
             while (k < 8 && pf2ColBit(pf2Rows[7 - k], c)) k++;
-            t15 = (k == 8) ? A_BG(GT_SOL_DIRT) : splitTop(k);
             /* dirt lower row: K6 pattern (pit narrows again) */
             u8 g = 0;
             while (g < 8 && !pf2ColBit(pf2Rows[(g < 7) ? g : 6], c)) g++;
+#if BGSKIN
+            if (k < 8)
+                t15 = A_BG((pitBlack ? GT_SPLITK_TOP : GT_SPLITW_TOP) + k - 1);
+            if (g == 8)
+                t16 = A_BG(pitBlack ? GT_CAVET + (c & 3) : GT_WATERT + 4 + (c & 3));
+            else if (g > 0)
+                t16 = A_BG((pitBlack ? GT_SPLITK_BOT : GT_SPLITW_BOT) + g - 1);
+            if (!pf2ColBit(pf2QuickSand, c))
+                t17 = t18 = A_BG(GT_CAVET + (c & 3));
+#else
+            if (k < 8)
+                t15 = splitTop(k);
             t16 = (g == 0) ? A_BG(GT_SOL_DIRT) : (g == 8) ? solidPit() : splitBot(g);
-            /* underground ceiling: hole continues through it (ladder rooms) */
             if (!pf2ColBit(pf2QuickSand, c))
                 t17 = t18 = A_BG(GT_SOL_BLACK);
+#endif
         }
         mapBuf[15][c] = t15;
         /* K6 draws objects but NOT Harry: high priority hides the sinking
@@ -128,11 +146,21 @@ static void update_pit_rows(void)
     }
     if (ladderFlag) {
         for (u8 r = 17; r < 26; r++) {
+#if BGSKIN
+            mapBuf[r][19] = A_BG(GT_LADDERT + ((r - 17) & 1) * 2);
+            mapBuf[r][20] = A_BG(GT_LADDERT + ((r - 17) & 1) * 2 + 1);
+#else
             mapBuf[r][19] = A_BG(GT_LADDER_L);   /* rungs at 2600 78-81 */
             mapBuf[r][20] = A_BG(GT_LADDER_R);
+#endif
         }
+#if BGSKIN
+        mapBuf[26][19] = A_BG(GT_LADDERT + 2);
+        mapBuf[26][20] = A_BG(GT_LADDERT + 3);
+#else
         mapBuf[26][19] = A_BG(GT_LADDER_LF);     /* down to the cave floor */
         mapBuf[26][20] = A_BG(GT_LADDER_RF);
+#endif
     }
     dirtyRows |= 0x78000;               /* rows 15..18 */
 }
@@ -141,12 +169,27 @@ static void update_pit_rows(void)
 
 static void rebuild_room(void)
 {
-    /* rows 0-3: solid canopy (the HUD floats over it; hud_invalidate()
+    /* rows 0-3: canopy (the HUD floats over it; hud_invalidate()
      * repaints the glyph cells after this wipes them) */
     for (u8 r = 0; r < 4; r++)
         for (u8 c = 0; c < 40; c++)
+#if BGSKIN
+            mapBuf[r][c] = A_BG_HI(GT_CANOPYT + (r & 3) * 4 + (c & 3));
+#else
             mapBuf[r][c] = A_BG_HI(GT_SOL_LEAVES);
+#endif
     /* rows 4-5: 2x scallop edge; trunk columns show wood in the gaps */
+#if BGSKIN
+    for (u8 c = 0; c < 40; c++) {
+        mapBuf[4][c] = A_BG_HI(GT_SCALLOPT + leafMask[treePat][c] * 2);
+        mapBuf[5][c] = A_BG_HI(GT_SCALLOPT + leafMask[treePat][c] * 2 + 1);
+    }
+    for (u8 i = 0; i < trunkColCnt[treePat]; i++) {
+        u8 c = trunkCols[treePat][i];
+        mapBuf[4][c] = A_BG_HI(GT_SCALLOPT_WOOD + leafMask[treePat][c] * 2);
+        mapBuf[5][c] = A_BG_HI(GT_SCALLOPT_WOOD + leafMask[treePat][c] * 2 + 1);
+    }
+#else
     for (u8 c = 0; c < 40; c++) {
         mapBuf[4][c] = A_BG_HI(GT_SCALLOP2 + leafMask[treePat][c] * 2);
         mapBuf[5][c] = A_BG_HI(GT_SCALLOP2 + leafMask[treePat][c] * 2 + 1);
@@ -156,20 +199,34 @@ static void rebuild_room(void)
         mapBuf[4][c] = A_BG_HI(GT_SCALLOP2_WOOD + leafMask[treePat][c] * 2);
         mapBuf[5][c] = A_BG_HI(GT_SCALLOP2_WOOD + leafMask[treePat][c] * 2 + 1);
     }
-    /* rows 6-14: jungle air (transparent -> plane B green) + tree trunks */
+#endif
+    /* rows 6-14: jungle air (transparent -> plane B backdrop) + trunks */
     for (u8 r = 6; r < 15; r++)
         for (u8 c = 0; c < 40; c++)
             mapBuf[r][c] = 0;
     for (u8 i = 0; i < trunkColCnt[treePat]; i++)
         for (u8 r = 6; r < 15; r++)
+#if BGSKIN
+            mapBuf[r][trunkCols[treePat][i]] = A_BG(GT_TRUNKT + (r - 6) % 6);
+#else
             mapBuf[r][trunkCols[treePat][i]] = A_BG(GT_SOL_WOOD);
+#endif
     /* rows 19-25: cave; rows 26-27: the floor strip transition */
     for (u8 r = 19; r < 26; r++)
         for (u8 c = 0; c < 40; c++)
+#if BGSKIN
+            mapBuf[r][c] = A_BG(GT_CAVET + ((r - 19) & 3) * 4 + (c & 3));
+#else
             mapBuf[r][c] = A_BG(GT_SOL_BLACK);
+#endif
     for (u8 c = 0; c < 40; c++) {
+#if BGSKIN
+        mapBuf[26][c] = A_BG(GT_FLOORA + (c & 3));
+        mapBuf[27][c] = A_BG(GT_FLOORB + (c & 3));
+#else
         mapBuf[26][c] = A_BG(GT_SPLIT_DIRT_BLACK_BOT + 5);  /* 2 dirt lines */
         mapBuf[27][c] = A_BG(GT_SPLIT_DIRT_BLACK_TOP + 5);  /* 6 dirt + 2 black */
+#endif
     }
     dirtyRows |= 0x0FFFFFFF;
     lastPf2[0] ^= 0xFF;             /* force pit-row refresh */
@@ -204,8 +261,22 @@ void render_init(void)
         VDP_loadTileData(gfx_tiles + (u32)i * 8, VT_BASE + i, n, DMA);
     }
     VDP_setBackgroundColor(0);
+#if BGSKIN
+    /* plane B: the misty-forest backdrop behind the transparent air band;
+     * above it (behind the canopy's scallop gaps) repeat its top row */
+    {
+        static u16 rowBuf[64];
+        for (u8 r = 0; r < 15; r++) {
+            u8 fr = (r < 6) ? 0 : (u8)(r - 6);
+            for (u8 c = 0; c < 64; c++)
+                rowBuf[c] = A_BG(GT_FOREST + fr * 40 + (c % 40));
+            VDP_setTileMapDataRow(BG_B, rowBuf, r, 0, 64, CPU);
+        }
+    }
+#else
     /* plane B: green backdrop behind the transparent jungle cells */
     VDP_fillTileMapRect(BG_B, A_BG(GT_SOL_GREEN), 0, 0, 64, 15);
+#endif
 }
 
 void render_frame(void)

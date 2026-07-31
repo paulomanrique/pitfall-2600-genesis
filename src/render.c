@@ -599,10 +599,13 @@ void render_frame(void)
         lastXH = xPosHarry;
         if (d >= -4 && d <= 4)          /* ignore respawn/transition jumps */
             pxw += (u16)(d * 2);
+        /* ONE backdrop: mountains and treeline are a single scene, so they
+         * share a single scroll rate -- separate rates made the tree line
+         * slide against the forest behind it and the scene came apart.
+         * Rows 0-5 (canopy behind the scallop gaps) stay pinned to plane A. */
+        s16 h = -(s16)((pxw >> 2) & 511);
         for (u8 r = 0; r < 15; r++)
-            hsB[r] = (r < 6) ? 0
-                   : (r < 12) ? -(s16)((pxw >> 3) & 511)
-                              : -(s16)((pxw >> 2) & 511);
+            hsB[r] = (r < 6) ? 0 : h;
         VDP_setHorizontalScrollTile(BG_B, 0, hsB, 15, DMA_QUEUE);
     }
 #elif MIST

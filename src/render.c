@@ -229,14 +229,43 @@ void render_frame(void)
 
     u8 si = 0;
 
-    /* Harry: low priority so the K6 band / no-ladder ceiling swallow him */
+    /* Harry: low priority so the K6 band / no-ladder ceiling swallow him.
+     * The VISUAL frame is picked from game state (21-frame remaster set);
+     * the logic keeps its 9 pattern ids and pixel collision masks. */
     {
+        u16 visTile;
+#if HARRY_PNG
+        static u8 lastX, runHold, landTimer, wasAir;
+        u8 vis;
+        u8 air = (jumpIndex != 0) ||
+                 (yPosHarry != JUNGLE_GROUND && yPosHarry != UNDER_GROUND &&
+                  climbPos == 0 && atLiana == 0);
+        if (xPosHarry != lastX) { lastX = xPosHarry; runHold = 6; }
+        else if (runHold) runHold--;
+        if (climbPos)          vis = 17 + (climbPos & 3);
+        else if (atLiana)      vis = lianaDirRight ? 15 : 16;
+        else if (patOfsHarry)  vis = 14;                  /* kneel */
+        else if (air) {
+            wasAir = 1;
+            vis = (jumpIndex && jumpIndex < 12) ? 10      /* rise */
+                : (jumpIndex && jumpIndex <= 20) ? 11     /* apex */
+                : 12;                                     /* fall */
+        } else {
+            if (wasAir) { wasAir = 0; landTimer = 6; }
+            if (landTimer) { landTimer--; vis = 13; }     /* land */
+            else if (runHold) vis = (frameCnt >> 1) & 7;  /* run cycle */
+            else vis = 8 + ((frameCnt >> 5) & 1);         /* idle */
+        }
+        visTile = harryVisTile[vis];
+#else
+        visTile = harryFrameTile[patIdHarry];
+#endif
         s16 top = anchor_top((s16)HARRY_Y0 + yPosHarry + patOfsHarry + HARRY_H - 1,
                              HARRY_SPR_H);
         VDP_setSpriteFull(si, HWX(MDX(xPosHarry + SPR_XOFS) + HARRY_SPR_XPIX),
                           HWY(top), HARRY_SPR_SIZE,
                           TILE_ATTR_FULL(PAL1, 0, 0, reflectHarry,
-                                         TILEA(harryFrameTile[patIdHarry])),
+                                         TILEA(visTile)),
                           si + 1);
         si++;
     }

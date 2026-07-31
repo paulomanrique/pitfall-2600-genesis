@@ -3,8 +3,6 @@ from PIL import Image, ImageDraw, ImageFont
 
 OUT = Path(__file__).resolve().parent
 S = 8
-
-# Shared MD 9-bit palette. Values are round(channel * 255 / 7).
 T = (0, 0, 0, 0)
 INK = (36, 36, 0, 255)
 HAIR_D = (73, 36, 0, 255)
@@ -20,184 +18,222 @@ PANTS_D = (0, 36, 0, 255)
 PANTS = (73, 109, 36, 255)
 GOLD = (219, 146, 0, 255)
 WHITE = (255, 255, 255, 255)
+PALETTE = [INK, HAIR_D, HAIR, BOOT, SKIN_D, SKIN, SKIN_H, SHIRT_D,
+           SHIRT, SHIRT_H, PANTS_D, PANTS, GOLD, WHITE]
 
-PALETTE = [T, INK, HAIR_D, HAIR, BOOT, SKIN_D, SKIN, SKIN_H,
-           SHIRT_D, SHIRT, SHIRT_H, PANTS_D, PANTS, GOLD, WHITE]
-
-
-def rect(d, xy, color):
-    d.rectangle(xy, fill=color)
-
-
-def line(d, points, color, width=1):
-    d.line(points, fill=color, width=width)
+NAMES = ([f"run{i}.png" for i in range(8)] +
+         ["stand0.png", "stand1.png", "jump_rise.png", "jump_apex.png",
+          "jump_fall.png", "land.png", "kneel.png", "swing0.png",
+          "swing1.png"] + [f"climb{i}.png" for i in range(4)])
 
 
-def head(d, x, y, facing=True):
-    # Hair is the principal silhouette edge; the face remains clean.
-    rect(d, (x + 1, y, x + 6, y + 1), HAIR_D)
-    rect(d, (x, y + 2, x + 2, y + 5), HAIR)
+def rect(d, xy, c): d.rectangle(xy, fill=c)
+def line(d, pts, c, w=1): d.line(pts, fill=c, width=w)
+
+
+def head(d, x, y, hair=0, blink=False):
+    # The familiar swept hair, clean face, single bright eye.
+    rect(d, (x + 1 - hair, y, x + 6, y + 1), HAIR_D)
+    rect(d, (x - hair, y + 2, x + 2, y + 5), HAIR)
+    if hair:
+        rect(d, (x - 2, y + 3, x - 1, y + 4), HAIR_D)
     rect(d, (x + 2, y + 2, x + 6, y + 6), SKIN)
     rect(d, (x + 3, y + 2, x + 6, y + 3), SKIN_H)
     rect(d, (x + 6, y + 4, x + 7, y + 5), SKIN)
-    rect(d, (x + 5, y + 3, x + 5, y + 3), WHITE)
-    rect(d, (x + 6, y + 3, x + 6, y + 3), INK)
+    rect(d, (x + 5, y + 3, x + 6, y + 3), INK if blink else WHITE)
+    if not blink:
+        rect(d, (x + 6, y + 3, x + 6, y + 3), INK)
     rect(d, (x + 4, y + 6, x + 6, y + 6), SKIN_D)
 
 
-def torso(d, x, y, lean=0):
-    # x,y is shoulder/neck. Highlight to the right, shadow beneath/left.
-    poly = [(x + 1, y), (x + 6, y + lean), (x + 7, y + 7 + lean),
-            (x + 1, y + 7)]
-    d.polygon(poly, fill=SHIRT)
-    line(d, [(x + 1, y + 1), (x + 1, y + 7)], SHIRT_D)
-    rect(d, (x + 5, y + 1 + lean, x + 6, y + 4 + lean), SHIRT_H)
-    line(d, [(x + 1, y + 7), (x + 7, y + 7 + lean)], GOLD)
+def torso(d, x, y, lean=0, short=0):
+    bottom = y + 7 - short
+    d.polygon([(x + 1, y), (x + 6, y + lean), (x + 7, bottom + lean),
+               (x + 1, bottom)], fill=SHIRT)
+    line(d, [(x + 1, y + 1), (x + 1, bottom)], SHIRT_D)
+    rect(d, (x + 5, y + 1 + lean, x + 6, bottom - 3 + lean), SHIRT_H)
+    line(d, [(x + 1, bottom), (x + 7, bottom + lean)], GOLD)
 
 
 def arm(d, pts):
-    # Selective outline under the arm, not a full enclosing contour.
     line(d, [(x, y + 1) for x, y in pts], SKIN_D, 3)
     line(d, pts, SKIN, 2)
     x, y = pts[-1]
     rect(d, (x, y, x + 1, y + 1), SKIN_H)
 
 
-def leg(d, pts):
+def leg(d, pts, foot=0):
     line(d, [(x, y + 1) for x, y in pts], PANTS_D, 4)
     line(d, pts, PANTS, 3)
     x, y = pts[-1]
-    line(d, [(x - 1, y), (x + 2, y)], HAIR_D, 2)
-    rect(d, (x, y, x + 2, y), BOOT)
+    line(d, [(x - 1, y), (x + 2 + foot, y)], HAIR_D, 2)
+    rect(d, (x, y, x + 2 + foot, y), BOOT)
 
 
-def base_pose():
+def canvas():
     return Image.new("RGBA", (24, 32), T)
 
 
-def stand():
-    im = base_pose(); d = ImageDraw.Draw(im)
-    head(d, 9, 2); torso(d, 8, 9)
+def run_frame(i):
+    # contact, down, passing, up, then mirrored limb phase; passing bobs 1px.
+    poses = [
+        ((5, 31), (17, 31), (5, 17), (18, 16)),
+        ((7, 31), (16, 31), (7, 19), (17, 17)),
+        ((10, 31), (15, 31), (8, 19), (17, 18)),
+        ((7, 31), (18, 31), (6, 16), (18, 19)),
+        ((18, 31), (6, 31), (18, 17), (5, 16)),
+        ((16, 31), (7, 31), (17, 19), (7, 17)),
+        ((14, 31), (9, 31), (17, 19), (7, 18)),
+        ((18, 31), (7, 31), (18, 16), (6, 19)),
+    ]
+    im = canvas(); d = ImageDraw.Draw(im)
+    bob = 1 if i in (2, 6) else 0
+    hair = 1 if i in (0, 4) else 0
+    head(d, 9, 2 + bob, hair)
+    torso(d, 8, 9 + bob, 1 if i in (3, 7) else 0)
+    lf, rf, lh, rh = poses[i]
+    # Arms oppose their corresponding legs and change elbow shape per phase.
+    arm(d, [(9, 11+bob), (7 if lh[0] < 10 else 15, 14+bob), lh])
+    arm(d, [(14, 11+bob), (16 if rh[0] > 13 else 8, 14+bob), rh])
+    hip_y = 20 + bob
+    leg(d, [(10, hip_y), ((10+lf[0])//2, 25+bob), lf], 1 if lf[0] > 14 else 0)
+    leg(d, [(13, hip_y), ((13+rf[0])//2, 25+bob), rf], 1 if rf[0] > 14 else 0)
+    return im
+
+
+def stand(blink=False):
+    im = canvas(); d = ImageDraw.Draw(im)
+    head(d, 9, 2 + int(blink), 0, blink)
+    torso(d, 8, 9 + int(blink))
     arm(d, [(9, 11), (7, 16), (8, 20)])
     arm(d, [(14, 11), (16, 16), (16, 20)])
     rect(d, (9, 17, 14, 20), PANTS)
-    leg(d, [(10, 20), (10, 26), (9, 30)])
-    leg(d, [(13, 20), (14, 26), (15, 30)])
+    leg(d, [(10, 20), (10, 26), (9, 31)])
+    leg(d, [(13, 20), (14, 26), (15, 31)])
     return im
 
 
-def run(contact, recoil, passing, reach):
-    im = base_pose(); d = ImageDraw.Draw(im)
-    bob = 1 if recoil else 0
-    head(d, 9, 2 + bob); torso(d, 8, 9 + bob, 1 if reach else 0)
-    # Opposing arm/leg motion.
-    if contact:
-        arm(d, [(9, 11+bob), (6, 14+bob), (5, 18+bob)])
-        arm(d, [(14, 11+bob), (17, 14+bob), (18, 17+bob)])
-        leg(d, [(10, 20), (8, 25), (5, 30)])
-        leg(d, [(13, 20), (15, 25), (18, 30)])
-    elif recoil:
-        arm(d, [(9, 12), (7, 16), (9, 19)])
-        arm(d, [(14, 12), (16, 15), (15, 18)])
-        leg(d, [(10, 21), (8, 26), (10, 30)])
-        leg(d, [(13, 21), (15, 25), (14, 30)])
-    elif passing:
-        arm(d, [(9, 11), (7, 15), (7, 19)])
-        arm(d, [(14, 11), (16, 15), (17, 19)])
-        leg(d, [(10, 20), (12, 25), (13, 30)])
-        leg(d, [(13, 20), (11, 25), (9, 30)])
+def jump(kind):
+    im = canvas(); d = ImageDraw.Draw(im)
+    if kind == "rise":
+        head(d, 9, 3, 1); torso(d, 8, 10)
+        arm(d, [(9, 12), (7, 8), (8, 5)])
+        arm(d, [(14, 12), (17, 9), (18, 6)])
+        leg(d, [(10, 20), (7, 25), (6, 31)])
+        leg(d, [(13, 20), (15, 24), (17, 31)])
+    elif kind == "apex":
+        head(d, 9, 3); torso(d, 8, 10)
+        arm(d, [(9, 12), (6, 13), (4, 16)])
+        arm(d, [(14, 12), (17, 13), (19, 16)])
+        leg(d, [(10, 20), (7, 24), (5, 31)])
+        leg(d, [(13, 20), (16, 24), (19, 31)])
     else:
-        arm(d, [(9, 11), (6, 13), (5, 16)])
-        arm(d, [(14, 11), (17, 14), (18, 19)])
-        leg(d, [(10, 20), (7, 24), (5, 30)])
-        leg(d, [(13, 20), (16, 24), (19, 30)])
+        head(d, 9, 3); torso(d, 8, 10, 1)
+        arm(d, [(9, 12), (6, 15), (5, 19)])
+        arm(d, [(14, 12), (17, 15), (18, 19)])
+        leg(d, [(10, 21), (9, 26), (8, 31)])
+        leg(d, [(13, 21), (15, 26), (16, 31)])
     return im
 
 
-def air():
-    im = base_pose(); d = ImageDraw.Draw(im)
-    head(d, 9, 3); torso(d, 8, 10)
-    arm(d, [(9, 12), (6, 13), (4, 16)])
-    arm(d, [(14, 12), (17, 13), (19, 16)])
-    rect(d, (9, 18, 14, 20), PANTS)
-    leg(d, [(10, 20), (7, 24), (6, 30)])
-    leg(d, [(13, 20), (16, 24), (18, 30)])
+def crouch(kneeling=False):
+    im = canvas(); d = ImageDraw.Draw(im)
+    y = 8 if kneeling else 7
+    head(d, 10, y, 1 if kneeling else 0)
+    torso(d, 8, y + 7, 1, 1)
+    if kneeling:
+        arm(d, [(10, y+9), (7, y+12), (6, y+15)])
+        arm(d, [(14, y+9), (16, y+12), (17, y+14)])
+    else:
+        arm(d, [(9, y+9), (6, y+11), (5, y+14)])
+        arm(d, [(14, y+9), (17, y+11), (18, y+14)])
+    leg(d, [(10, 22), (7, 27), (6, 31)])
+    leg(d, [(13, 22), (16, 27), (18, 31)])
     return im
 
 
-def swing():
-    im = base_pose(); d = ImageDraw.Draw(im)
-    # Diagonal, compact body with both hands visibly gripping overhead.
-    head(d, 10, 7); torso(d, 9, 14, 1)
-    arm(d, [(10, 16), (8, 11), (9, 5), (10, 2)])
-    arm(d, [(14, 16), (15, 11), (14, 6), (14, 2)])
-    rect(d, (10, 22, 15, 23), PANTS)
-    leg(d, [(11, 23), (9, 27), (7, 30)])
-    leg(d, [(14, 23), (16, 27), (18, 30)])
-    return im
-
-
-def climb(phase):
-    im = base_pose(); d = ImageDraw.Draw(im)
-    head(d, 8, 3); torso(d, 8, 10)
+def swing(phase):
+    im = canvas(); d = ImageDraw.Draw(im)
+    dx = phase
+    head(d, 9+dx, 7, 1-phase)
+    torso(d, 8+dx, 14, 1 if phase == 0 else -1)
+    arm(d, [(10+dx, 16), (8+dx, 11), (9, 5), (10, 2)])
+    arm(d, [(14+dx, 16), (15+dx, 11), (14, 6), (14, 2)])
     if phase == 0:
-        arm(d, [(9, 12), (7, 8), (7, 5)])
-        arm(d, [(14, 12), (16, 16), (16, 19)])
-        leg(d, [(10, 20), (8, 25), (7, 30)])
-        leg(d, [(13, 20), (15, 24), (16, 30)])
+        leg(d, [(11, 23), (8, 27), (6, 31)])
+        leg(d, [(14, 23), (16, 27), (19, 31)])
     else:
-        arm(d, [(9, 12), (7, 16), (7, 19)])
-        arm(d, [(14, 12), (16, 8), (16, 5)])
-        leg(d, [(10, 20), (8, 24), (7, 30)])
-        leg(d, [(13, 20), (15, 25), (16, 30)])
+        leg(d, [(12, 23), (10, 27), (8, 31)])
+        leg(d, [(15, 23), (18, 27), (20, 31)])
     return im
 
 
-POSES = [
-    ("pose0-air.png", air()),
-    ("pose1-run1.png", run(True, False, False, False)),
-    ("pose2-run2.png", run(False, True, False, False)),
-    ("pose3-run3.png", run(False, False, True, False)),
-    ("pose4-run4.png", run(False, False, False, True)),
-    ("pose5-stand.png", stand()),
-    ("pose6-swing.png", swing()),
-    ("pose7-climb1.png", climb(0)),
-    ("pose8-climb2.png", climb(1)),
-]
+def climb(i):
+    im = canvas(); d = ImageDraw.Draw(im)
+    bob = i & 1
+    head(d, 8, 3+bob); torso(d, 8, 10+bob)
+    left_up = i in (0, 3)
+    if left_up:
+        arm(d, [(9, 12+bob), (7, 8), (7, 4)])
+        arm(d, [(14, 12+bob), (16, 16), (16, 20)])
+    else:
+        arm(d, [(9, 12+bob), (7, 16), (7, 20)])
+        arm(d, [(14, 12+bob), (16, 8), (16, 4)])
+    # Four readable foot phases, not two duplicated ladder poses.
+    feet = [((6,31),(16,31)), ((8,31),(18,31)),
+            ((16,31),(6,31)), ((18,31),(8,31))][i]
+    leg(d, [(10,20+bob), (8 if feet[0][0]<10 else 14,26), feet[0]])
+    leg(d, [(13,20+bob), (15 if feet[1][0]>13 else 9,26), feet[1]])
+    return im
+
+
+FRAMES = (
+    [(f"run{i}.png", run_frame(i)) for i in range(8)] +
+    [("stand0.png", stand()), ("stand1.png", stand(True)),
+     ("jump_rise.png", jump("rise")), ("jump_apex.png", jump("apex")),
+     ("jump_fall.png", jump("fall")), ("land.png", crouch(False)),
+     ("kneel.png", crouch(True)), ("swing0.png", swing(0)),
+     ("swing1.png", swing(1))] +
+    [(f"climb{i}.png", climb(i)) for i in range(4)]
+)
+
+
+def paste_strip(p, frames, y, bg, label=True):
+    d = ImageDraw.Draw(p); font = ImageFont.load_default()
+    d.rectangle((0, y, p.width-1, y+32*S-1), fill=bg)
+    for i, (name, im) in enumerate(frames):
+        x = i * 26*S + S
+        big = im.resize((24*S, 32*S), Image.Resampling.NEAREST)
+        p.paste(big, (x, y), big)
+        if label:
+            d.text((x, y+32*S+1), name[:-4], fill=(255,255,255), font=font)
 
 
 def make_preview():
-    labels = ["AIR", "RUN1", "RUN2", "RUN3", "RUN4", "STAND",
-              "SWING", "CLIMB1", "CLIMB2"]
-    cell_w, sprite_h, label_h = 26 * S, 32 * S, 12
-    w = cell_w * 9
-    h = (sprite_h + label_h) * 2 + 18 + sprite_h
-    p = Image.new("RGB", (w, h), (0, 0, 0))
-    pd = ImageDraw.Draw(p)
-    font = ImageFont.load_default()
-    for strip, bg in enumerate(((108, 184, 76), (0, 0, 0))):
-        y0 = strip * (sprite_h + label_h)
-        pd.rectangle((0, y0, w-1, y0+sprite_h-1), fill=bg)
-        for i, ((_, im), label) in enumerate(zip(POSES, labels)):
-            big = im.resize((24*S, 32*S), Image.Resampling.NEAREST)
-            p.paste(big, (i*cell_w + S, y0), big)
-            pd.text((i*cell_w + S, y0+sprite_h+1), label, fill=(255,255,255), font=font)
-    y = 2 * (sprite_h + label_h) + 18
-    pd.text((S, y-14), "RUN CYCLE x2", fill=(255,255,255), font=font)
-    runs = [POSES[i][1] for i in (1,2,3,4,1,2,3,4)]
-    for i, im in enumerate(runs):
-        big = im.resize((24*S, 32*S), Image.Resampling.NEAREST)
-        p.paste(big, (i*24*S, y), big)
+    cell = 26*S
+    w = cell * 21
+    block = 32*S + 13
+    h = block*2 + 18 + 32*S + 18 + 32*S
+    p = Image.new("RGB", (w, h), (0,0,0))
+    paste_strip(p, FRAMES, 0, (73,109,36))
+    paste_strip(p, FRAMES, block, (0,0,0))
+    d = ImageDraw.Draw(p); font = ImageFont.load_default()
+    y = block*2 + 18
+    d.text((S,y-14), "RUN CYCLE x2", fill=(255,255,255), font=font)
+    runs = [(f"run{i}", FRAMES[i][1]) for i in list(range(8))*2]
+    paste_strip(p, runs, y, (36,73,36), False)
+    y += 32*S + 18
+    d.text((S,y-14), "JUMP: RISE / APEX / FALL / LAND", fill=(255,255,255), font=font)
+    jumps = [FRAMES[i] for i in (10,11,12,13)]
+    paste_strip(p, jumps, y, (0,0,0), False)
     p.save(OUT / "preview.png")
 
 
 def main():
-    OUT.mkdir(parents=True, exist_ok=True)
-    for name, im in POSES:
+    for name, im in FRAMES:
         im.save(OUT / name)
-    pal = Image.new("RGBA", (16, 1), T)
-    for x, color in enumerate(PALETTE):
-        pal.putpixel((x, 0), color)
+    pal = Image.new("RGBA", (15,1), T)
+    for x, color in enumerate(PALETTE): pal.putpixel((x,0), color)
     pal.save(OUT / "palette.png")
     make_preview()
 

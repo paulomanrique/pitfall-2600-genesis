@@ -315,8 +315,13 @@ def main():
     # gameplay is identical either way.
     harry_boxes = []
     harry_pats = []
-    png_poses = sorted((REPO / "remaster" / "harry").glob("pose*.png"))
-    harry_png_mode = len(png_poses) == 9
+    # visual frame order consumed by render.c's harry_vis_frame()
+    VIS_FRAMES = ([f"run{i}" for i in range(8)] +
+                  ["stand0", "stand1", "jump_rise", "jump_apex", "jump_fall",
+                   "land", "kneel", "swing0", "swing1"] +
+                  [f"climb{i}" for i in range(4)])
+    png_poses = [REPO / "remaster" / "harry" / f"{n}.png" for n in VIS_FRAMES]
+    harry_png_mode = all(p.exists() for p in png_poses)
     for i in range(9):
         col = climbCol if i >= 7 else runCol
         data = g(f"Harry{i}", 22)
@@ -350,7 +355,8 @@ def main():
         liana_idx = best + 1
         pal1_words = [0] + [((b << 9) | (g_ << 5) | (r << 1))
                             for r, g_, b in cols9]
-        for i, im in enumerate(imgs):
+        vis_tiles = []
+        for im in imgs:
             data_px = list(im.getdata())
             first = tiles.count
             for colt in range(3):                 # column-major 3x4 tiles
@@ -367,7 +373,12 @@ def main():
                                 row.append(cols9.index(c9) + 1)
                         px.append(row)
                     tiles.add_tile(px)
-            defines[f"GT_HARRY{i}"] = first
+            vis_tiles.append(first)
+        # legacy 9-pattern mapping (keeps harryFrameTile valid): air/kneel,
+        # run 1-4, stand, swing, climb A/B
+        legacy_map = [11, 0, 2, 4, 6, 8, 15, 17, 18]
+        for i, v in enumerate(legacy_map):
+            defines[f"GT_HARRY{i}"] = vis_tiles[v]
     defines["HARRY_PNG"] = 1 if harry_png_mode else 0
     defines["LIANA_PAL_IDX"] = liana_idx
 
@@ -615,6 +626,7 @@ extern const u16 tia2psg[32];
 extern const u16 tia2psgTone[32];
 extern const u8  yMapTab[192];
 extern const u16 harryFrameTile[9];
+extern const u16 harryVisTile[21];
 extern const u16 objFrameTile[17];
 extern const u8  objBoxTab[17][4];
 extern const u8  harryBoxTab[9][4];
@@ -673,6 +685,13 @@ extern const u8  objPatR[17][16];
         c.write("};\n")
         c.write("const u16 harryFrameTile[9] = { " +
                 ", ".join(str(defines[f"GT_HARRY{i}"]) for i in range(9)) + " };\n")
+        if harry_png_mode:
+            c.write("const u16 harryVisTile[21] = { " +
+                    ", ".join(str(v) for v in vis_tiles) + " };\n")
+        else:
+            c.write("const u16 harryVisTile[21] = { " +
+                    ", ".join(str(defines[f"GT_HARRY{i}"]) for i in
+                              [0,1,2,3,4,1,2,3, 5,5, 0,0,0, 5, 0, 6,6, 7,8,7,8]) + " };\n")
         c.write("const u16 objFrameTile[17] = { " +
                 ", ".join(str(t) for t in obj_tiles) + " };\n")
         c.write("const u8 objBoxTab[17][4] = {\n")

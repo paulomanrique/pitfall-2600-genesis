@@ -101,20 +101,6 @@ def lifted_leg(d, hip, knee, foot):
 def new(): return Image.new("RGBA", (24, 32), T)
 
 
-def finish(im):
-    """Keep the jacket/body mass invariant where gameplay reads the torso.
-
-    Limbs are deliberately posed above or below this band; clipping their
-    occasional antialias-free line overshoot here prevents a diagonal arm from
-    making the character appear broader for a single frame.
-    """
-    for y in range(10, 21):
-        for x in range(24):
-            if x < 7 or x > 18:
-                im.putpixel((x, y), T)
-    return im
-
-
 # Explicit contact/down/passing/drive half-cycle, then the legs swap.  Points
 # are knee/boot coordinates; the final flag says whether the boot is planted.
 # Contact boot anchors are x=6 and x=18: exactly +/-6 from sprite centre.
@@ -141,7 +127,7 @@ def run(i):
     (leg if rear[2] else lifted_leg)(d,(11,hip[1]),rear[0],rear[1])
     arm(d,(15,12+bob),((15+fh[0])//2,15+bob),fh)
     (leg if front[2] else lifted_leg)(d,(14,hip[1]),front[0],front[1])
-    return finish(im)
+    return im
 
 
 def stand(breathe=False):
@@ -151,7 +137,7 @@ def stand(breathe=False):
     arm(d,(10,12+b),(8,16+b),(9,20+b))
     arm(d,(15,12+b),(17,16+b),(16,20+b))
     leg(d,(11,hip[1]),(10,26),(9,31)); leg(d,(14,hip[1]),(15,26),(16,31))
-    return finish(im)
+    return im
 
 
 def action(kind):
@@ -169,14 +155,14 @@ def action(kind):
         arm(d,(10,13),(7,16),(5,19)); arm(d,(15,13),(18,16),(20,19))
         leg(d,(11,hip[1]),(10,27),(9,31)); leg(d,(14,hip[1]),(15,27),(16,31))
     elif kind == "land":
-        hat_head(d,10,5); hip=body(d,9,14,lean=1)
+        hat_head(d,10,7); hip=body(d,9,16,lean=1)
         arm(d,(11,18),(7,21),(5,24)); arm(d,(16,18),(19,21),(20,24))
         leg(d,(12,hip[1]),(7,27),(5,31)); leg(d,(15,hip[1]),(19,27),(20,31))
     else:  # one knee down, forward hand braced
         hat_head(d,10,6); hip=body(d,9,15,lean=1)
         arm(d,(11,17),(8,21),(6,25)); arm(d,(16,17),(19,21),(20,26))
         leg(d,(12,hip[1]),(8,27),(6,31)); leg(d,(15,hip[1]),(16,30),(20,31))
-    return finish(im)
+    return im
 
 
 def swing(kick=False):
@@ -190,7 +176,7 @@ def swing(kick=False):
         leg(d,(10+dx,hip[1]),(14,27),(18,31)); leg(d,(13+dx,hip[1]),(17,26),(21,31))
     else:
         leg(d,(10,hip[1]),(9,27),(8,31)); leg(d,(13,hip[1]),(15,27),(16,31))
-    return finish(im)
+    return im
 
 
 def back_head(d, x, y, look_up=False):
@@ -219,7 +205,7 @@ def climb(i):
         arms=((10,12+bob),(7,11),(7,8)),((15,12+bob),(18,11),(18,8))
         legs=((11,hip[1]),(9,27),(8,31)),((14,hip[1]),(19,23),(19,31))
     arm(d,*arms[0]); arm(d,*arms[1]); leg(d,*legs[0]); leg(d,*legs[1])
-    return finish(im)
+    return im
 
 
 FRAMES = ([(f"run{i}.png",run(i)) for i in range(8)] +

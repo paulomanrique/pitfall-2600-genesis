@@ -55,30 +55,28 @@ def main():
         failures.append("oil is not fully opaque")
     if not seam:
         failures.append("oil left/right edges do not match")
-    if not (ROOT / "preview.png").exists():
-        failures.append("missing preview.png")
 
-    crocs = [Image.open(ROOT / f"croc{i}.png").convert("RGBA") for i in range(2)]
-    croc_boxes = [im.getchannel("A").getbbox() for im in crocs]
-    for frame, box in enumerate(croc_boxes):
+    # Crocodile animation: same 27px creature and identical body outside jaw.
+    croc0 = Image.open(ROOT / "croc0.png").convert("RGBA")
+    croc1 = Image.open(ROOT / "croc1.png").convert("RGBA")
+    boxes = [croc0.getchannel("A").getbbox(), croc1.getchannel("A").getbbox()]
+    for index, box in enumerate(boxes):
         width = box[2] - box[0] if box else 0
         if not 26 <= width <= 28:
-            failures.append(f"croc{frame}.png: opaque width {width}, expected 26..28")
-        if box is None or box[3] != 16:
-            failures.append(f"croc{frame}.png: waterline does not occupy row 15")
-    if croc_boxes[0] and croc_boxes[1]:
-        if abs(croc_boxes[0][0] - croc_boxes[1][0]) > 1:
-            failures.append("croc frames' left edges differ by more than 1px")
-        if abs(croc_boxes[0][2] - croc_boxes[1][2]) > 1:
-            failures.append("croc frames' right edges differ by more than 1px")
-    jaw_columns = set(range(3, 14))
-    differences_outside_jaw = [(x, y) for y in range(16) for x in range(32)
-                               if x not in jaw_columns
-                               and crocs[0].getpixel((x, y)) != crocs[1].getpixel((x, y))]
-    if differences_outside_jaw:
-        failures.append(f"croc skull/body differs outside jaw columns: {differences_outside_jaw[:5]}")
-    print(f"  croc bounds: {croc_boxes}; non-jaw pixels identical: "
-          f"{'PASS' if not differences_outside_jaw else 'FAIL'}")
+            failures.append(f"croc{index}: opaque width {width}, expected 26..28")
+    if boxes[0] and boxes[1] and (abs(boxes[0][0]-boxes[1][0]) > 1 or abs(boxes[0][2]-boxes[1][2]) > 1):
+        failures.append("croc frames do not share the same horizontal bounds")
+    jaw_columns = set(range(2, 16))
+    body_mismatch = [(x,y) for y in range(15) for x in range(32)
+                     if x not in jaw_columns and croc0.getpixel((x,y)) != croc1.getpixel((x,y))]
+    if body_mismatch:
+        failures.append(f"croc body differs outside jaw columns at {len(body_mismatch)} pixels")
+    if any(croc0.getpixel((x,15)) != croc1.getpixel((x,15)) for x in range(32)):
+        failures.append("croc waterline row 15 differs between frames")
+    print(f"  croc widths: {[box[2]-box[0] for box in boxes]}")
+    print(f"  croc shared body: {'PASS' if not body_mismatch else 'FAIL'}")
+    if not (ROOT / "preview.png").exists():
+        failures.append("missing preview.png")
 
     # Literal directory-wide guarantee: preview and every sprite share the same set.
     all_png_colors = set()

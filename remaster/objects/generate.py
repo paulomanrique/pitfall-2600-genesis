@@ -80,35 +80,55 @@ def save_cobra(frame):
     im.save(OUT / f"cobra{frame}.png")
 
 
+CROC_CHARS = {"K": "black", "D": "green_dark", "G": "green", "L": "lime",
+              "W": "white", "R": "red", "Y": "yellow", "T": "tan",
+              "B": "blue", ".": None}
+# Explicit pixel maps: low wedge skull, eye ON TOP of the head, toothy
+# jaws (visible even closed), nostril bump, scute ridge on the neck.
+CROC_MAPS = [[
+    "................................",
+    "...KK...........................",
+    "..KGGK..........................",
+    "..KGGGKK........................",
+    "...KGGGGKKK.........KK..........",
+    "....KDGGGGGKKK.....KYKK.KK......",
+    ".....KWDWGWGWGKK..KDLDKKDDK.....",
+    "......KRRWRRWRGGKKDGGGDDDDDK....",
+    ".......KRRRRRRRGGGGGGGDDDDDK....",
+    ".....KWRWRWRWRGGGGGGGGDDDDDDK...",
+    "...KKDGDGDGDGDGGGGGGGGGDDDDDK...",
+    "..KDDDDDDDDDDDDDDGGGGGGDDDDK....",
+    "...KKKKKKKKKKKKKDDDDGGDDDDDK....",
+    "...............KKKDDDDDDDDK.....",
+    "..................KDDDDDDDK.....",
+    "BBBBBBBBBBBBBBBBBBKDDDDDKBBBBBB.",
+], [
+    "................................",
+    "................................",
+    "................................",
+    "....................KK..........",
+    "...................KYKK.KK......",
+    "..KK..........KKKKKDLDKKDDK.....",
+    "...KKKKKKKKKKKDDGGGGGGDDDDDK....",
+    "..KDDGGGGGGGGGGGGGGGGGDDDDDK....",
+    ".KDGGGGGGGGGGGGGGGGGGGGDDDDDK...",
+    ".KWGWGWGWGWGWGWGWGGGGGGGDDDDK...",
+    ".KDDDDDDDDDDDDDDDDGGGGGGDDDDK...",
+    "..KDDDDDDDDDDDDDDDDDGGDDDDDK....",
+    "...KKKKKKKKKKKKKKKDDDDDDDDDK....",
+    "..................KDDDDDDDK.....",
+    "..................KDDDDDDDK.....",
+    "BBBBBBBBBBBBBBBBBBKDDDDDKBBBBBB.",
+]]
+
+
 def save_croc(frame):
-    im = new((32, 16)); d = ImageDraw.Draw(im)
-    # Head and short rising neck only, facing left like the mockup.
-    d.polygon(((18, 15), (18, 10), (20, 6), (23, 4), (28, 5), (30, 9),
-               (30, 15)), fill=P["black"])
-    d.polygon(((20, 15), (20, 10), (22, 7), (24, 6), (27, 7), (29, 10),
-               (28, 15)), fill=P["green_dark"])
-    d.polygon(((22, 13), (22, 9), (24, 7), (27, 8), (28, 12), (27, 14)), fill=P["green"])
-    d.line((23, 8, 26, 7), fill=P["lime"])
-    d.point((23, 6), fill=P["yellow"]); d.point((22, 6), fill=P["black"])
-    if frame == 0:
-        # Huge open V: raised upper jaw and flat lower jaw, both projecting left.
-        d.polygon(((23, 8), (18, 5), (11, 1), (4, 1), (2, 3), (12, 5), (20, 10)), fill=P["black"])
-        d.polygon(((21, 8), (17, 5), (10, 2), (5, 2), (4, 3), (12, 4), (19, 9)), fill=P["green"])
-        d.line((6, 2, 14, 4), fill=P["lime"])
-        d.polygon(((20, 9), (13, 6), (4, 5), (3, 8), (13, 10)), fill=P["red"])
-        d.line((5, 6, 13, 7, 19, 9), fill=P["tan"])
-        d.polygon(((20, 10), (13, 10), (3, 9), (2, 12), (14, 13), (22, 12)), fill=P["black"])
-        d.polygon(((19, 11), (13, 11), (4, 10), (3, 11), (14, 12), (20, 12)), fill=P["green_dark"])
-        for xy in ((6, 5), (9, 6), (12, 7), (15, 8), (5, 9), (9, 9), (13, 10), (17, 10)):
-            d.point(xy, fill=P["white"])
-    else:
-        d.polygon(((23, 8), (17, 6), (4, 6), (2, 8), (4, 11), (17, 11), (23, 10)), fill=P["black"])
-        d.polygon(((21, 8), (16, 7), (5, 7), (3, 8), (5, 10), (17, 10), (21, 9)), fill=P["green"])
-        d.line((4, 9, 18, 9), fill=P["black"])
-        for xy in ((7, 8), (11, 8), (15, 8)): d.point(xy, fill=P["white"])
-    # Bottom row is explicitly the waterline.
-    d.line((0, 15, 7, 15), fill=P["blue"]); d.line((9, 15, 31, 15), fill=P["blue"])
-    d.point((8, 15), fill=P["white"])
+    im = new((32, 16))
+    for y, row in enumerate(CROC_MAPS[frame]):
+        for x, ch in enumerate(row):
+            key = CROC_CHARS[ch]
+            if key is not None:
+                im.putpixel((x, y), P[key])
     im.save(OUT / f"croc{frame}.png")
 
 

@@ -230,7 +230,9 @@ static void post_kernel(void)
     /* Harry loses a life when the dead tune finishes */
     if (soundIdx == SOUND_FALLING - 1) {
         if (livesPat) {
+#if !INFINITE_LIVES
             livesPat <<= 2;
+#endif
             reflectHarry = 0;
             noGameScroll = 0;
             cxHarryObj = 0;              /* asm writes CXCLR here: without it

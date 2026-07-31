@@ -381,6 +381,12 @@ def main():
             defines[f"GT_HARRY{i}"] = vis_tiles[v]
     defines["HARRY_PNG"] = 1 if harry_png_mode else 0
     defines["LIANA_PAL_IDX"] = liana_idx
+    # rope shading color: darkest brown in the shared PNG palette
+    liana_dark = liana_idx
+    if harry_png_mode:
+        dk = min(range(len(cols9)), key=lambda i2: dist(cols9[i2], (1, 0, 0)))
+        liana_dark = dk + 1
+    defines["LIANA_PAL_DARK"] = liana_dark
 
     # ---- ground/underground object frames (16 rows each)
     obj_frames = [
@@ -693,7 +699,7 @@ def main():
         # HUD font: 12 glyphs of 8x16 -> 2 tiles each (top, bottom), PAL0
         # indexes: black=1, grey=14, white=15 of the skin palette
         (fw, fh), fd = load_rgba("font")
-        FONT_MAP = {(0,0,0): 1, (3,3,3): 14, (7,7,7): 15}
+        FONT_MAP = {(0,0,0): 1, (3,3,3): 14, (7,7,7): 15, (5,5,1): 11}
         defines["GT_FONT"] = tiles.count
         for gi in range(12):
             for half in range(2):
@@ -709,6 +715,120 @@ def main():
                             row.append(FONT_MAP.get(c9, 15))
                     px.append(row)
                 tiles.add_tile(px)
+
+    # ---- objects pack: full creature/treasure reskin on a replaced PAL2,
+    # plus the oil texture for tar/quicksand pools
+    OBJ_FILES = ["log0", "log1", "cobra0", "cobra1", "croc0", "croc1",
+                 "scorpion0", "scorpion1", "moneybag", "silverbar",
+                 "goldbar", "ring", "oil"]
+    ob_dir = REPO / "remaster" / "objects"
+    objskin_mode = (bgskin_mode and props_mode and
+                    all((ob_dir / f"{f}.png").exists() for f in OBJ_FILES))
+    defines["OBJSKIN"] = 1 if objskin_mode else 0
+    pal2_words = None
+    if objskin_mode:
+        from PIL import Image as _Im3
+        osrc = {}
+        p2 = []
+        for f in OBJ_FILES:
+            im = _Im3.open(ob_dir / f"{f}.png").convert("RGBA")
+            osrc[f] = (im.size, list(im.getdata()))
+            for c in osrc[f][1]:
+                if c[3] >= 128:
+                    c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
+                    if c9 not in p2:
+                        p2.append(c9)
+        assert len(p2) <= 15, f"objects palette has {len(p2)} colors"
+        pal2_words = [0] + [((b << 9) | (g_ << 5) | (r << 1)) for r, g_, b in p2]
+
+        def obj_tiles_cm(name, wt, ht):
+            (w, h), d = osrc[name]
+            first2 = tiles.count
+            for colt in range(wt):
+                for rowt in range(ht):
+                    px = []
+                    for y in range(8):
+                        row = []
+                        for x in range(8):
+                            c = d[(rowt*8+y)*w + colt*8+x]
+                            if c[3] < 128:
+                                row.append(0)
+                            else:
+                                c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
+                                row.append(p2.index(c9) + 1)
+                        px.append(row)
+                    tiles.add_tile(px)
+            return first2
+        skin_obj = {}
+        for f in ("log0", "log1", "cobra0", "cobra1", "scorpion0",
+                  "scorpion1", "moneybag", "silverbar", "goldbar", "ring"):
+            skin_obj[f] = obj_tiles_cm(f, 2, 2)
+        skin_obj["croc0"] = obj_tiles_cm("croc0", 3, 2)
+        skin_obj["croc1"] = obj_tiles_cm("croc1", 3, 2)
+        # override objFrameTile entries (OF_* order). Fire and wall entries
+        # are dummies: PROPS renders both from GT_FIREV/GT_WALLV instead.
+        obj_tiles = [skin_obj["log0"], skin_obj["log1"],
+                     skin_obj["log0"], skin_obj["log1"],          # fire dummies
+                     skin_obj["cobra0"], skin_obj["cobra1"],
+                     skin_obj["croc0"], skin_obj["croc1"],
+                     skin_obj["moneybag"],
+                     skin_obj["silverbar"], skin_obj["silverbar"],
+                     skin_obj["goldbar"], skin_obj["goldbar"],
+                     skin_obj["ring"],
+                     skin_obj["scorpion0"], skin_obj["scorpion1"],
+                     skin_obj["log0"]]                            # wall dummy
+        # oil pool: MAP tiles drawn with PAL0, so oil colors are approximated
+        # into the nearest skin-palette entries
+        def skin_idx(c9):
+            best, bd = 1, 999
+            for i, sc in enumerate(SKIN9):
+                d2 = sum((a-b)*(a-b) for a, b in zip(c9, sc))
+                if d2 < bd:
+                    best, bd = i + 1, d2
+            return best
+        (ow, oh), od = osrc["oil"]
+        def opx0(x, y):
+            c = od[(y % oh) * ow + (x % ow)]
+            c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
+            return skin_idx(c9)
+        defines["GT_OILT"] = tiles.count
+        for r in range(2):
+            for c in range(4):
+                tiles.add_tile([[opx0(c*8+x, r*8+y) for x in range(8)] for y in range(8)])
+        def oil_split0(top):
+            first2 = tiles.count
+            for k in range(1, 8):
+                px = []
+                for y in range(8):
+                    line = y if top else y + 8
+                    dirt_side = (y < k) if top else (y >= k)
+                    row = []
+                    for x in range(8):
+                        if dirt_side:
+                            row.append(tpx("dirt_top", x, line))
+                        else:
+                            row.append(opx0(x, line))
+                    px.append(row)
+                tiles.add_tile(px)
+            return first2
+        defines["GT_SPLITO_TOP"] = oil_split0(True)
+        defines["GT_SPLITO_BOT"] = oil_split0(False)
+
+    # ---- parallax mist layer (independent scroll band on plane B)
+    mist_mode = bgskin_mode and (REPO / "remaster" / "bgskin" / "bg_mist.png").exists()
+    defines["MIST"] = 1 if mist_mode else 0
+    if mist_mode:
+        from PIL import Image as _Im4
+        im = _Im4.open(REPO / "remaster" / "bgskin" / "bg_mist.png").convert("RGBA")
+        (mw, mh), md_ = im.size, list(im.getdata())
+        def mpx(x, y):
+            c = md_[(y % mh) * mw + (x % mw)]
+            c9 = (round(c[0]/255*7), round(c[1]/255*7), round(c[2]/255*7))
+            return SKIN9.index(c9) + 1 if c9 in SKIN9 else 4
+        defines["GT_MIST"] = tiles.count
+        for r in range(3):
+            for c in range(40):
+                tiles.add_tile([[mpx(c*8+x, r*8+y) for x in range(8)] for y in range(8)])
 
     hud_fg = 15 if bgskin_mode else BG["text"]   # white in the skin palette
     hud_bg = 2 if bgskin_mode else BG["leaves"]  # deep forest green
@@ -868,6 +988,9 @@ extern const u8  objPatR[17][16];
         if pal3_words:                       # remaster: PAL3 for the props
             for i, w in enumerate(pal3_words):
                 pal[48 + i] = w
+        if pal2_words:                       # remaster: PAL2 from the objects pack
+            for i, w in enumerate(pal2_words):
+                pal[32 + i] = w
         c.write("const u16 pal_full[64] = { " + ", ".join(f"0x{v:04x}" for v in pal) + " };\n\n")
         c.write(c_bytes("jumpTab", jumpTab, "s8").replace("const s8", "const s8 "))
         c.write(c_bytes("holeBoundsTab", holeB))

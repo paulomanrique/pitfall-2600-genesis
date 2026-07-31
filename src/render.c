@@ -115,14 +115,33 @@ static void update_pit_rows(void)
             u8 g = 0;
             while (g < 8 && !pf2ColBit(pf2Rows[(g < 7) ? g : 6], c)) g++;
 #if BGSKIN
+#if OBJSKIN
+            /* black pools outside the hole scenes are TAR: render them as
+             * oil (sheen + bubbles) instead of the cave darkness */
+            u8 oily = pitBlack && sceneType > HOLE3_SCENE;
+#else
+            u8 oily = 0;
+#endif
+            u16 pitFill  = oily ? GT_OILT + 4 + (c & 3)
+                         : pitBlack ? GT_CAVET + (c & 3)
+                         : GT_WATERT + 4 + (c & 3);
+            u16 pitTopB  = oily ? GT_SPLITO_TOP
+                         : pitBlack ? GT_SPLITK_TOP : GT_SPLITW_TOP;
+            u16 pitBotB  = oily ? GT_SPLITO_BOT
+                         : pitBlack ? GT_SPLITK_BOT : GT_SPLITW_BOT;
             if (k < 8)
-                t15 = A_BG((pitBlack ? GT_SPLITK_TOP : GT_SPLITW_TOP) + k - 1);
+                t15 = A_BG(pitTopB + k - 1);
             if (g == 8)
-                t16 = A_BG(pitBlack ? GT_CAVET + (c & 3) : GT_WATERT + 4 + (c & 3));
+                t16 = A_BG(pitFill);
             else if (g > 0)
-                t16 = A_BG((pitBlack ? GT_SPLITK_BOT : GT_SPLITW_BOT) + g - 1);
-            if (!pf2ColBit(pf2QuickSand, c))
-                t17 = t18 = A_BG(GT_CAVET + (c & 3));
+                t16 = A_BG(pitBotB + g - 1);
+            if (!pf2ColBit(pf2QuickSand, c)) {
+                if (oily) {
+                    t17 = A_BG(GT_OILT + (c & 3));
+                    t18 = A_BG(GT_OILT + 4 + (c & 3));
+                } else
+                    t17 = t18 = A_BG(GT_CAVET + (c & 3));
+            }
 #else
             if (k < 8)
                 t15 = splitTop(k);
@@ -241,13 +260,23 @@ static const u8 copyOffs[7][3] = {
     {0, 0xFF, 0xFF}, {0, 0xFF, 0xFF}, {0, 32, 64},
 };
 
-static void plot_liana_px(u8 grp, u8 row, s16 px)
+static void plot_liana_px(u8 grp, u8 row, s16 px, u8 knot)
 {
-    for (u8 i = 0; i < 2; i++, px++) {   /* rope is 1 2600-px = 2 MD px */
-        if (px < 0 || px > 31)
+    /* braided rope: 4 MD px wide, light core with a dark twist thread that
+     * alternates sides every 2 lines; knot lines bulge 1px on each side */
+    s16 x0 = px - (knot ? 2 : 1);
+    s16 x1 = px + (knot ? 3 : 2);
+    for (s16 x = x0; x <= x1; x++) {
+        if (x < 0 || x > 31)
             continue;
-        u32 *w = &lianaBuf[(u16)grp * 32 + (u16)((px >> 3) << 3) + row];
-        *w |= (u32)LIANA_COLOR << (28 - ((px & 7) << 2));
+        u8 c = LIANA_COLOR;
+        if (knot) {
+            if (x == x0 || x == x1)
+                c = LIANA_PAL_DARK;
+        } else if ((row & 2) ? (x == x1) : (x == x0))
+            c = LIANA_PAL_DARK;
+        u32 *w = &lianaBuf[(u16)grp * 32 + (u16)((x >> 3) << 3) + row];
+        *w |= (u32)c << (28 - ((x & 7) << 2));
     }
 }
 
@@ -263,16 +292,32 @@ void render_init(void)
     VDP_setBackgroundColor(0);
 #if BGSKIN
     /* plane B: the misty-forest backdrop behind the transparent air band;
-     * above it (behind the canopy's scallop gaps) repeat its top row */
+     * above it (behind the canopy's scallop gaps) repeat its top row.
+     * With MIST, rows 9-11 hold the distant mist band as its own layer. */
     {
         static u16 rowBuf[64];
         for (u8 r = 0; r < 15; r++) {
             u8 fr = (r < 6) ? 0 : (u8)(r - 6);
             for (u8 c = 0; c < 64; c++)
+#if MIST
+                rowBuf[c] = (r >= 9 && r <= 11)
+                    ? A_BG(GT_MIST + (r - 9) * 40 + (c % 40))
+                    : A_BG(GT_FOREST + fr * 40 + (c % 40));
+#else
                 rowBuf[c] = A_BG(GT_FOREST + fr * 40 + (c % 40));
+#endif
             VDP_setTileMapDataRow(BG_B, rowBuf, r, 0, 64, CPU);
         }
     }
+#if MIST
+    /* per-tile-row hscroll: plane A pinned at 0, plane B rows drift as two
+     * parallax layers (near forest vs distant mist) in render_frame */
+    VDP_setScrollingMode(HSCROLL_TILE, VSCROLL_PLANE);
+    {
+        static s16 zeros[28];
+        VDP_setHorizontalScrollTile(BG_A, 0, zeros, 28, CPU);
+    }
+#endif
 #else
     /* plane B: green backdrop behind the transparent jungle cells */
     VDP_fillTileMapRect(BG_B, A_BG(GT_SOL_GREEN), 0, 0, 64, 15);
@@ -345,6 +390,7 @@ void render_frame(void)
     if (dispFrameId != OF_NONE) {
         u16 objTile = TILEA(objFrameTile[dispFrameId]);
         u8 objPal = PAL2, objH = 16, objSize = SPRITE_SIZE(2, 2);
+        s16 objXpix = 0;
 #if PROPS
         if (dispFrameId == OF_FIRE0 || dispFrameId == OF_FIRE1) {
             /* living campfire: 4-frame 16x24 animation on the props palette
@@ -355,10 +401,18 @@ void render_frame(void)
             objSize = SPRITE_SIZE(2, 3);
         }
 #endif
+#if OBJSKIN
+        if (dispFrameId == OF_CROCO0 || dispFrameId == OF_CROCO1) {
+            /* croc art is 24px wide, centered on the 16px logic slot
+             * (jaw collision still uses the logic croc mask) */
+            objSize = SPRITE_SIZE(3, 2);
+            objXpix = -4;
+        }
+#endif
         s16 top = anchor_top(OBJ_TOP + 15 + (logShift ? 1 : 0), objH);
         const u8 *offs = copyOffs[nusize1 < 7 ? nusize1 : 0];
         for (u8 i = 0; i < 3 && offs[i] != 0xFF; i++) {
-            VDP_setSpriteFull(si, HWX(MDX((u8)(xPosObject + offs[i]) + SPR_XOFS)),
+            VDP_setSpriteFull(si, HWX(MDX((u8)(xPosObject + offs[i]) + SPR_XOFS) + objXpix),
                               HWY(top), objSize,
                               TILE_ATTR_FULL(objPal, 1, 0, 0, objTile),
                               si + 1);
@@ -391,8 +445,8 @@ void render_frame(void)
         VDP_setSpriteFull(si, HWX(MDX(xPosScorpion + SPR_XOFS)), HWY(top),
                           SPRITE_SIZE(2, 2),
                           TILE_ATTR_FULL(PAL2, 1, 0, reflectScorpion,
-                                         TILEA((xPosScorpion & 1) ? GT_SCORP1
-                                                                  : GT_SCORP0)),
+                                         TILEA(objFrameTile[(xPosScorpion & 1)
+                                               ? OF_SCORP1 : OF_SCORP0])),
                           si + 1);
         si++;
     }
@@ -436,13 +490,32 @@ void render_frame(void)
                                                      VT_LIANA + g * 4),
                                       si + g + 1);
                 }
-                plot_liana_px(g, (u8)(fs & 7), ((s16)lx - baseX + 8) * 2);
+                plot_liana_px(g, (u8)(fs & 7), ((s16)lx - baseX + 8) * 2,
+                              (fs & 15) == 0);
             }
             prevS = s;
         }
         si += grp + 1;
         VDP_loadTileData(lianaBuf, VT_LIANA, LIANA_GROUPS * 4, DMA_QUEUE);
     }
+
+#if MIST
+    /* ambient parallax: the near forest sways while the distant mist band
+     * counter-drifts more slowly. Bounded triangle drift keeps hscroll in
+     * (-33, 0] -- the B map's 320px pattern only extends to map col 63 */
+    {
+        static u16 wt;
+        static s16 hsB[15];
+        wt++;
+        u16 pf = (u16)(wt >> 5) % 48;        /* forest: ~1.9 px/s, +-24px */
+        u16 pm = (u16)(wt >> 6) % 64;        /* mist:   ~0.9 px/s, +-32px */
+        s16 hf = -(s16)((pf < 24) ? pf : 47 - pf);
+        s16 hm = -(s16)((pm < 32) ? pm : 63 - pm);
+        for (u8 r = 0; r < 15; r++)
+            hsB[r] = (r >= 9 && r <= 11) ? hm : hf;
+        VDP_setHorizontalScrollTile(BG_B, 0, hsB, 15, DMA_QUEUE);
+    }
+#endif
 
     /* terminate the sprite link list and push the table */
     VDP_setSpriteFull(si, HWX(-32), HWY(-32), SPRITE_SIZE(1, 1),

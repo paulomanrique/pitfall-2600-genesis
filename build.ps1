@@ -17,7 +17,9 @@ if ($target -eq "") {
     if (-not $needGen) {
         $genTime = (Get-Item $gen).LastWriteTime
         $deps = @("$repo\tools\gen_assets.py") + `
-                (Get-ChildItem "$repo\remaster\harry\pose*.png" -ErrorAction SilentlyContinue).FullName
+                (Get-ChildItem "$repo\remaster\harry\*.png", "$repo\remaster\bgskin\*.png", `
+                               "$repo\remaster\props\*.png", "$repo\remaster\objects\*.png" `
+                               -ErrorAction SilentlyContinue).FullName
         foreach ($d in $deps) {
             if ($d -and (Get-Item $d).LastWriteTime -gt $genTime) { $needGen = $true }
         }
@@ -35,16 +37,20 @@ $jdk = Get-ChildItem "$env:ProgramFiles\Eclipse Adoptium\jdk-21*\bin\java.exe" -
 if ($jdk) { $env:JAVA_HOME = $jdk.Directory.Parent.FullName }
 $env:Path = "C:\SGDK\bin;$env:JAVA_HOME\bin;" + $env:Path
 
+# remaster playtest switch: deaths don't consume lives (drop the flag to
+# restore the faithful 3-life rule; host tests never see it)
+$extraFlags = "EXTRA_FLAGS=-DINFINITE_LIVES=1"
+
 if ($forceClean) {
     & "C:\SGDK\bin\make.exe" -f "C:\SGDK\makefile.gen" clean | Out-Null
 }
-& "C:\SGDK\bin\make.exe" -f "C:\SGDK\makefile.gen" $target
+& "C:\SGDK\bin\make.exe" -f "C:\SGDK\makefile.gen" $extraFlags $target
 if ($LASTEXITCODE -ne 0 -and $target -eq "") {
     # make sometimes dies with "empty string invalid as file name" on stale
     # out/ state; a clean retry recovers it
     Write-Host "make failed; retrying after clean"
     & "C:\SGDK\bin\make.exe" -f "C:\SGDK\makefile.gen" clean | Out-Null
-    & "C:\SGDK\bin\make.exe" -f "C:\SGDK\makefile.gen"
+    & "C:\SGDK\bin\make.exe" -f "C:\SGDK\makefile.gen" $extraFlags
 }
 if ($LASTEXITCODE -eq 0 -and $target -eq "") {
     $r = Get-Item out\rom.bin

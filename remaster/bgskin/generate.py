@@ -209,17 +209,31 @@ def make_dirt_strata():
 def make_water():
     im = Image.new("RGB", (32, 16), P["navy"])
     d = ImageDraw.Draw(im)
-    d.rectangle((0, 3, 31, 13), fill=P["water"])
-    d.line((0, 2, 31, 2), fill=P["gray"])
-    d.line((0, 14, 31, 14), fill=P["navy"])
-    for x0, x1, y, c in [
-        (3, 11, 5, P["white"]), (18, 27, 6, P["gray"]),
-        (7, 17, 9, P["navy"]), (21, 30, 11, P["white"]),
-        (1, 6, 12, P["navy"]), (12, 24, 13, P["gray"]),
+    # Broken, offset bands give the tiny tile a layered pond surface rather
+    # than a single flat fill. The navy gaps read as depth between ripples.
+    d.rectangle((0, 2, 31, 13), fill=P["water"])
+    for x0, x1, y in [
+        (1, 7, 2), (12, 20, 2), (25, 31, 2),
+        (0, 3, 5), (8, 15, 5), (21, 28, 5),
+        (3, 10, 8), (15, 24, 8), (29, 31, 8),
+        (0, 5, 11), (10, 18, 11), (23, 30, 11),
+        (4, 12, 13), (18, 26, 13),
     ]:
-        d.line((x0, y, x1, y), fill=c)
-        d.point((x0 - 1 if x0 else x0, y + 1), fill=c)
-        d.point((min(31, x1 + 1), y + 1), fill=c)
+        d.line((x0, y, x1, y), fill=P["navy"])
+
+    # Short pale reflections sit on different bands; isolated white pixels
+    # create sparkle without repeating the old dashed-line motif.
+    for x0, x1, y in [(4, 8, 3), (17, 21, 6), (26, 29, 10), (8, 11, 12)]:
+        d.line((x0, y, x1, y), fill=P["gray"])
+    for x, y in [(9, 3), (16, 6), (30, 9), (7, 12)]:
+        d.point((x, y), fill=P["white"])
+    d.point((15, 5), fill=P["white"])
+    d.point((15, 7), fill=P["white"])
+    d.point((14, 6), fill=P["white"])
+
+    # Dark contact rows visually tuck the water into the earthen pit edge.
+    d.line((0, 14, 31, 14), fill=P["navy"])
+    d.line((0, 15, 31, 15), fill=P["navy"])
     seal_x(im)
     save(im, "water.png")
 

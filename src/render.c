@@ -21,9 +21,10 @@
 #define HWY(sy)  (sy)
 #define SPR_XOFS 0   /* players draw at exactly their position value */
 
-#define VT_BASE   TILE_USER_INDEX
-#define VT_LIANA  (VT_BASE + GFX_TILE_COUNT)      /* 15 groups x 4 tiles */
-#define TILEA(i)  (VT_BASE + (i))
+#define VT_BASE     TILE_USER_INDEX
+#define VT_ROPESEG  (VT_BASE + GFX_TILE_COUNT)    /* 14 baked slope variants */
+#define VT_TAIL     (VT_ROPESEG + 14 * 4)         /* dynamic partial tail */
+#define TILEA(i)    (VT_BASE + (i))
 
 #define A_BG(t)      TILE_ATTR_FULL(PAL0, 0, 0, 0, TILEA(t))
 #define A_BG_HI(t)   TILE_ATTR_FULL(PAL0, 1, 0, 0, TILEA(t))
@@ -46,11 +47,14 @@
 #define LIANA_GROUPS 15
 
 static u16 mapBuf[28][64];      /* full-screen plane map, 28 rows */
-static u32 lianaBuf[LIANA_GROUPS * 4 * 8];
 static u8  lastPf2[8];          /* pit-band change detection */
 static u32 dirtyRows;           /* bit r = row r needs a row DMA */
 
 extern void hud_invalidate(void);
+
+#ifdef DEBUG_LOAD
+u16 dbgV0, dbgV1, dbgN;
+#endif
 
 /* single write path for plane cells: everything (room bands, HUD digits)
  * goes through the RAM map, flushed as row DMAs -- no write-order races */
@@ -260,24 +264,48 @@ static const u8 copyOffs[7][3] = {
     {0, 0xFF, 0xFF}, {0, 0xFF, 0xFF}, {0, 32, 64},
 };
 
-static void plot_liana_px(u8 grp, u8 row, s16 px, u8 knot)
+/* Braided rope, drawn WITHOUT per-frame pixel plotting: per-scanline
+ * plotting + a 60-tile DMA every frame cost most of a Mega Drive frame, so
+ * instead the rope is 15 sprites of 32x8 pointing at PREBAKED slope-segment
+ * tiles. Per 8-line group the rope moves dx in [-3..3] 2600 px (endpoints
+ * exact from the accumulator walk; the bend inside a group is linearized).
+ * Only the final partial group is plotted dynamically (<= 8 rows, 128B).
+ * Look: 4 MD px wide, light core, dark twist thread alternating sides every
+ * 2 lines, a knot (1px bulge each side) every 16 lines (row 0, even group).
+ */
+static u32 tailBuf[4 * 8];          /* dynamic tiles for the partial tail */
+
+static void plot_rope_row(u32 *strip, u8 row, s16 px, u8 variant)
 {
-    /* braided rope: 4 MD px wide, light core with a dark twist thread that
-     * alternates sides every 2 lines; knot lines bulge 1px on each side */
+    u8 knot = (variant == 2);       /* variant 0/1 = twist parity, 2 = knot */
     s16 x0 = px - (knot ? 2 : 1);
     s16 x1 = px + (knot ? 3 : 2);
     for (s16 x = x0; x <= x1; x++) {
         if (x < 0 || x > 31)
             continue;
         u8 c = LIANA_COLOR;
-        if (knot) {
-            if (x == x0 || x == x1)
-                c = LIANA_PAL_DARK;
-        } else if ((row & 2) ? (x == x1) : (x == x0))
+        if (knot ? (x == x0 || x == x1)
+                 : ((variant == 0) ? (x == x0) : (x == x1)))
             c = LIANA_PAL_DARK;
-        u32 *w = &lianaBuf[(u16)grp * 32 + (u16)((x >> 3) << 3) + row];
-        *w |= (u32)c << (28 - ((x & 7) << 2));
+        strip[((u16)(x >> 3) << 3) + row] |= (u32)c << (28 - ((x & 7) << 2));
     }
+}
+
+/* 14 variants: [knot set (even groups) | plain set] x dx -3..3; 4 tiles
+ * each, baked once and loaded at VT_ROPESEG */
+static void bake_rope_segments(void)
+{
+    static u32 segBuf[14 * 4 * 8];
+    for (u8 ks = 0; ks < 2; ks++)
+        for (s8 dx = -3; dx <= 3; dx++) {
+            u32 *strip = &segBuf[((u16)(ks * 7 + dx + 3)) * 32];
+            for (u8 r = 0; r < 8; r++) {
+                s16 px = 16 + ((s16)(2 * dx * r) >> 3);
+                u8 v = (ks && r == 0) ? 2 : ((r & 2) ? 1 : 0);
+                plot_rope_row(strip, r, px, v);
+            }
+        }
+    VDP_loadTileData(segBuf, VT_ROPESEG, 14 * 4, DMA);
 }
 
 void render_init(void)
@@ -289,6 +317,7 @@ void render_init(void)
         u16 n = (u16)((GFX_TILE_COUNT - i < 128) ? GFX_TILE_COUNT - i : 128);
         VDP_loadTileData(gfx_tiles + (u32)i * 8, VT_BASE + i, n, DMA);
     }
+    bake_rope_segments();
     VDP_setBackgroundColor(0);
 #if BGSKIN
     /* plane B: the misty-forest backdrop behind the transparent air band;
@@ -464,12 +493,16 @@ void render_frame(void)
     /* liana: the per-scanline accumulator walk, stretched through the y
      * map (screen lines between consecutive logic lines repeat the x) */
     if (lianaOn) {
-        memset(lianaBuf, 0, sizeof lianaBuf);
+#ifdef DEBUG_LOAD
+        dbgV0 = GET_VCOUNTER;
+        dbgN = 0;
+#endif
         u16 sum = 0;
         u8 lx = LIANA_ANCHOR;
         u8 bottomLine = (u8)(110 - lianaBottom);
         s16 prevS = -1;
-        u8 grp = 0xFF, baseX = 0;
+        u8 grpX[LIANA_GROUPS], rowX[8];
+        s16 lastFs = -1;
         for (u8 line = LIANA_TOP; line <= bottomLine; line++) {
             sum += hmblAdd;
             if (sum > 0xFF) {
@@ -481,22 +514,49 @@ void render_frame(void)
                 u8 g = (u8)(fs >> 3);
                 if (g >= LIANA_GROUPS)
                     break;
-                if (g != grp) {
-                    grp = g;
-                    baseX = lx;
-                    VDP_setSpriteFull(si + g, HWX(MDX((s16)baseX - 8)),
-                                      HWY(g * 8), SPRITE_SIZE(4, 1),
-                                      TILE_ATTR_FULL(PAL1, 0, 0, 0,
-                                                     VT_LIANA + g * 4),
-                                      si + g + 1);
-                }
-                plot_liana_px(g, (u8)(fs & 7), ((s16)lx - baseX + 8) * 2,
-                              (fs & 15) == 0);
+                if ((fs & 7) == 0)
+                    grpX[g] = lx;
+                rowX[fs & 7] = lx;
+                lastFs = fs;
+#ifdef DEBUG_LOAD
+                dbgN++;
+#endif
             }
             prevS = s;
         }
-        si += grp + 1;
-        VDP_loadTileData(lianaBuf, VT_LIANA, LIANA_GROUPS * 4, DMA_QUEUE);
+        if (lastFs >= 0) {
+            u8 lastG = (u8)(lastFs >> 3);
+            u8 endRow = (u8)(lastFs & 7);
+            for (u8 g = 0; g < lastG; g++) {   /* full groups: baked tiles */
+                s8 dx = (s8)(grpX[g + 1] - grpX[g]);
+                if (dx < -3) dx = -3;
+                else if (dx > 3) dx = 3;
+                u8 v = (u8)(((g & 1) ? 0 : 7) + dx + 3);
+                VDP_setSpriteFull(si, HWX(MDX((s16)grpX[g] - 8)),
+                                  HWY(g * 8), SPRITE_SIZE(4, 1),
+                                  TILE_ATTR_FULL(PAL1, 0, 0, 0,
+                                                 VT_ROPESEG + v * 4),
+                                  si + 1);
+                si++;
+            }
+            /* partial tail group: plotted dynamically (<= 8 rows, 128B) */
+            memset(tailBuf, 0, sizeof tailBuf);
+            for (u8 r = 0; r <= endRow; r++) {
+                u8 v = (((lastG & 1) == 0) && r == 0) ? 2
+                     : ((r & 2) ? 1 : 0);
+                plot_rope_row(tailBuf, r,
+                              ((s16)rowX[r] - grpX[lastG] + 8) * 2, v);
+            }
+            VDP_setSpriteFull(si, HWX(MDX((s16)grpX[lastG] - 8)),
+                              HWY(lastG * 8), SPRITE_SIZE(4, 1),
+                              TILE_ATTR_FULL(PAL1, 0, 0, 0, VT_TAIL),
+                              si + 1);
+            si++;
+            VDP_loadTileData(tailBuf, VT_TAIL, 4, DMA_QUEUE);
+        }
+#ifdef DEBUG_LOAD
+        dbgV1 = GET_VCOUNTER;
+#endif
     }
 
 #if MIST

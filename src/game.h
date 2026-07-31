@@ -88,6 +88,10 @@
                             * (wall spans lines 77-108 relative to K3) */
 #define WALL_TOP     143   /* wall: 31 lines at HARRY_Y0+77.. (K8+K9) */
 #define LIANA_TOP    32
+
+#ifdef DEBUG_LOAD
+extern u16 dbgV0, dbgV1, dbgN;    /* raster-line stopwatch for profiling */
+#endif
 #define LIANA_ANCHOR 78    /* ball x carried over from the ladder RESBL
                             * (cycle-derived); HMCLR holds it until the K1
                             * per-line walk starts */

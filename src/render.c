@@ -432,10 +432,10 @@ void render_frame(void)
 #endif
 #if OBJSKIN
         if (dispFrameId == OF_CROCO0 || dispFrameId == OF_CROCO1) {
-            /* croc art is 24px wide, centered on the 16px logic slot
+            /* croc art is wider than the 16px logic slot; center it
              * (jaw collision still uses the logic croc mask) */
-            objSize = SPRITE_SIZE(3, 2);
-            objXpix = -4;
+            objSize = SPRITE_SIZE(CROC_WT, 2);
+            objXpix = -(CROC_WT * 8 - 16) / 2;
         }
 #endif
         s16 top = anchor_top(OBJ_TOP + 15 + (logShift ? 1 : 0), objH);

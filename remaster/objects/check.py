@@ -6,7 +6,7 @@ ROOT = Path(__file__).resolve().parent
 SIZES = {
     "log0.png": (16, 16), "log1.png": (16, 16),
     "cobra0.png": (16, 16), "cobra1.png": (16, 16),
-    "croc0.png": (24, 16), "croc1.png": (24, 16),
+    "croc0.png": (32, 16), "croc1.png": (32, 16),
     "scorpion0.png": (16, 16), "scorpion1.png": (16, 16),
     "moneybag.png": (16, 16), "silverbar.png": (16, 16),
     "goldbar.png": (16, 16), "ring.png": (16, 16),

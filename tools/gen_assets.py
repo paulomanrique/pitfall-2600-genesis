@@ -763,8 +763,10 @@ def main():
         for f in ("log0", "log1", "cobra0", "cobra1", "scorpion0",
                   "scorpion1", "moneybag", "silverbar", "goldbar", "ring"):
             skin_obj[f] = obj_tiles_cm(f, 2, 2)
-        skin_obj["croc0"] = obj_tiles_cm("croc0", 3, 2)
-        skin_obj["croc1"] = obj_tiles_cm("croc1", 3, 2)
+        croc_wt = osrc["croc0"][0][0] // 8       # 3 (24px) or 4 (32px) tiles
+        skin_obj["croc0"] = obj_tiles_cm("croc0", croc_wt, 2)
+        skin_obj["croc1"] = obj_tiles_cm("croc1", croc_wt, 2)
+        defines["CROC_WT"] = croc_wt
         # override objFrameTile entries (OF_* order). Fire and wall entries
         # are dummies: PROPS renders both from GT_FIREV/GT_WALLV instead.
         obj_tiles = [skin_obj["log0"], skin_obj["log1"],

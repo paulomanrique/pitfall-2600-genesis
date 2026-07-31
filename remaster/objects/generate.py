@@ -72,30 +72,60 @@ def save_cobra(frame):
 
 
 def save_croc(frame):
-    im = new((24, 16)); d = ImageDraw.Draw(im)
-    # Back ridges and long snout face right.
-    d.polygon(((1, 9), (3, 6), (5, 8), (7, 5), (10, 8), (14, 7),
-               (19, 8), (22, 10), (21, 14), (2, 14)), fill=P["black"])
-    d.polygon(((2, 10), (4, 7), (6, 9), (8, 6), (10, 9), (15, 8),
-               (20, 9), (22, 11), (20, 13), (3, 13)), fill=P["green_dark"])
-    d.line((4, 10, 18, 10), fill=P["green"])
-    d.line((3, 12, 14, 12), fill=P["lime"])
-    d.point((18, 9), fill=P["yellow"]); d.point((19, 9), fill=P["black"])
+    im = new((32, 16)); d = ImageDraw.Draw(im)
+    # Long tail, armored back and heavy head, all outlined against the water.
+    d.polygon(((0, 12), (3, 10), (6, 8), (9, 7), (12, 7), (14, 6),
+               (17, 7), (19, 6), (22, 7), (24, 9), (26, 10),
+               (25, 14), (5, 14)), fill=P["black"])
+    d.polygon(((2, 12), (6, 9), (10, 8), (14, 8), (17, 8), (20, 8),
+               (23, 9), (25, 11), (24, 13), (6, 13)), fill=P["green_dark"])
+    d.polygon(((5, 11), (9, 9), (15, 9), (20, 9), (23, 10),
+               (22, 12), (7, 12)), fill=P["green"])
+    # Two broken rows of scale highlights and shadowed armor bumps.
+    for x in (8, 13, 18):
+        d.point((x, 7), fill=P["green_dark"])
+        d.point((x + 1, 8), fill=P["lime"])
+    for x in (7, 11, 16, 20):
+        d.point((x, 10), fill=P["lime"])
+        d.point((x + 1, 11), fill=P["green_dark"])
+    d.line((6, 13, 23, 13), fill=P["lime"])
+    d.point((3, 12), fill=P["green"]); d.point((1, 13), fill=P["green_dark"])
+
+    # Raised brow: bright eye with a dark pupil and a tiny brow shadow.
+    d.rectangle((22, 7, 24, 9), fill=P["black"])
+    d.point((22, 7), fill=P["green_dark"])
+    d.point((23, 7), fill=P["lime"])
+    d.point((23, 8), fill=P["yellow"])
+    d.point((24, 8), fill=P["black"])
     if frame == 0:
-        # Hinged upper jaw and dropped lower jaw; white saw teeth.
-        d.polygon(((14, 8), (22, 7), (23, 9), (17, 11)), fill=P["green"])
-        d.polygon(((15, 13), (23, 12), (22, 15), (13, 15)), fill=P["green_dark"])
-        d.polygon(((16, 10), (22, 9), (20, 12), (15, 12)), fill=P["red"])
-        for x, y in ((16, 10), (19, 9), (22, 9), (17, 12), (20, 12)):
-            d.point((x, y), fill=P["white"])
+        # Upper jaw rises six pixels above the hinge; lower jaw rests at waterline.
+        d.polygon(((23, 9), (25, 4), (29, 3), (31, 5), (31, 7),
+                   (27, 8)), fill=P["black"])
+        d.polygon(((24, 9), (26, 5), (29, 4), (30, 5), (30, 6),
+                   (27, 7)), fill=P["green"])
+        d.line((27, 5, 30, 5), fill=P["lime"])
+        d.point((30, 4), fill=P["green_dark"])  # nostril bump
+        d.point((30, 5), fill=P["black"])
+        d.polygon(((23, 10), (30, 7), (31, 8), (28, 12), (24, 13)),
+                  fill=P["red"])
+        d.polygon(((23, 13), (28, 12), (31, 12), (31, 15), (22, 15)),
+                  fill=P["black"])
+        d.polygon(((24, 13), (29, 13), (31, 14), (30, 14), (23, 14)),
+                  fill=P["green_dark"])
+        for xy in ((25, 9), (27, 8), (29, 7), (24, 12), (27, 12), (30, 11)):
+            d.point(xy, fill=P["white"])
     else:
-        d.polygon(((14, 10), (23, 10), (22, 13), (14, 13)), fill=P["green"])
-        d.line((15, 12, 22, 12), fill=P["black"])
-        d.point((21, 11), fill=P["white"])
-    # Waterline anchor is deliberately the bottom row.
-    d.line((0, 15, 7, 15), fill=P["blue"])
-    d.line((10, 15, 23, 15), fill=P["blue"])
-    d.point((8, 15), fill=P["white"])
+        d.polygon(((23, 9), (27, 8), (31, 9), (31, 13), (23, 13)),
+                  fill=P["black"])
+        d.polygon(((24, 10), (27, 9), (30, 10), (30, 12), (24, 12)),
+                  fill=P["green"])
+        d.line((25, 11, 30, 11), fill=P["black"])
+        d.point((27, 11), fill=P["white"]); d.point((29, 11), fill=P["white"])
+        d.point((30, 9), fill=P["green_dark"]); d.point((31, 10), fill=P["black"])
+    # Sparse ripple pixels anchor the animal on, rather than under, the surface.
+    d.line((0, 15, 8, 15), fill=P["blue"])
+    d.line((12, 15, 31, 15), fill=P["blue"])
+    d.point((9, 15), fill=P["white"]); d.point((11, 15), fill=P["blue"])
     im.save(OUT / f"croc{frame}.png")
 
 
@@ -181,11 +211,13 @@ def save_preview():
     names = ["log0.png", "log1.png", "cobra0.png", "cobra1.png",
              "croc0.png", "croc1.png", "scorpion0.png", "scorpion1.png",
              "moneybag.png", "silverbar.png", "goldbar.png", "ring.png"]
-    canvas = Image.new("RGBA", (640, 224), P["bark"])
+    canvas = Image.new("RGBA", (704, 224), P["bark"])
     d = ImageDraw.Draw(canvas)
-    d.rectangle((0, 112, 639, 223), fill=P["black"])
-    positions = [(8, 8), (80, 8), (152, 8), (224, 8), (296, 8), (400, 8),
-                 (504, 8), (568, 8), (8, 120), (80, 120), (152, 120), (224, 120)]
+    d.rectangle((0, 112, 703, 223), fill=P["black"])
+    positions = [(8, 8), (80, 8), (152, 8), (224, 8), (288, 8), (424, 8),
+                 (568, 8), (632, 8), (8, 120), (80, 120), (152, 120), (224, 120)]
+    # A visible water strip frames both 4x crocodile states.
+    d.rectangle((280, 64, 559, 75), fill=P["blue"])
     for name, pos in zip(names, positions):
         src = Image.open(OUT / name)
         src = src.resize((src.width * scale, src.height * scale), Image.Resampling.NEAREST)

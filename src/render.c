@@ -424,9 +424,15 @@ void render_frame(void)
 #endif
         s16 top = anchor_top((s16)HARRY_Y0 + yPosHarry + patOfsHarry + HARRY_H - 1,
                              HARRY_SPR_H);
+        /* The K5/K6 ground bands are high-priority so they swallow Harry as
+         * he SINKS into water/tar/a hole (the kernel's playfield-priority
+         * trick). On the surface he must ride above them, or kneeling over
+         * a rolling log clips his legs -- so the priority bit follows the
+         * sink state instead of being permanently low. */
+        u8 sinking = (yPosHarry > JUNGLE_GROUND && yPosHarry < UNDER_GROUND);
         VDP_setSpriteFull(si, HWX(MDX(xPosHarry + SPR_XOFS) + HARRY_SPR_XPIX),
                           HWY(top), HARRY_SPR_SIZE,
-                          TILE_ATTR_FULL(PAL1, 0, 0, reflectHarry,
+                          TILE_ATTR_FULL(PAL1, sinking ? 0 : 1, 0, reflectHarry,
                                          TILEA(visTile)),
                           si + 1);
         si++;

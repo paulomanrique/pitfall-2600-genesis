@@ -161,6 +161,11 @@ docs/            deviations.md — known differences vs the original
 | **`v0.0.1`** | the **1:1 port** — original graphics, sound and layout |
 | `main` | the remaster: new art, taller playfield, parallax, new HUD; identical gameplay logic |
 
+## Download
+
+Both ROMs (1:1 port and remaster) are on itch.io:
+**[sirvh.itch.io/pitfall-2600-genesis](https://sirvh.itch.io/pitfall-2600-genesis)**
+
 ## Credits
 
 Original *Pitfall!* by **David Crane** (Activision, 1982).

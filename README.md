@@ -2,8 +2,8 @@
 
 A conversion of **Pitfall!** (Activision, 1982) to the Sega Mega Drive /
 Genesis, written in **C with SGDK 2.11** as a clean behavioral
-reimplementation guided by Thomas Jentzsch's commented disassembly
-(romhacking.net document 521).
+reimplementation guided by **Thomas Jentzsch's commented disassembly**
+([romhacking.net document 521](https://www.romhacking.net/documents/521/)).
 
 The repository holds two things:
 
@@ -163,8 +163,17 @@ docs/            deviations.md — known differences vs the original
 
 ## Credits
 
-Original *Pitfall!* by **David Crane** (Activision, 1982). Disassembly by
-**Thomas Jentzsch**. Mega Drive port by **Paulo Manrique**, developed with
+Original *Pitfall!* by **David Crane** (Activision, 1982).
+
+The commented disassembly that made a faithful port possible is by
+**Thomas Jentzsch** — *Pitfall! Disassembly* v0.9 (2001), published as
+[romhacking.net document 521](https://www.romhacking.net/documents/521/).
+It is what every constant here was derived from; if you are porting a
+2600 game, start there. The build fetches it from a
+[mirror](https://raw.githubusercontent.com/johnidm/asm-atari-2600/master/pitfall.asm)
+(see `tools/fetch_asm.ps1`).
+
+Mega Drive port and remaster artwork by **Paulo Manrique**, developed with
 AI assistance.
 
 ## License

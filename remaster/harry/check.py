@@ -9,6 +9,7 @@ NAMES=([f"run{i}.png" for i in range(8)]+["stand0.png","stand1.png","jump_rise.p
 HEIGHTS={name:(30,32) for name in NAMES}; HEIGHTS.update({"land.png":(27,30),"kneel.png":(24,27)})
 GROUNDED={*[f"run{i}.png" for i in range(8)],"stand0.png","stand1.png","land.png","kneel.png",*[f"climb{i}.png" for i in range(4)]}
 VALID={0,36,73,109,146,182,219,255}
+FOOT_RANGES={0:(14,22),1:(9,13),2:(1,7),3:(9,13),4:(14,22),5:(9,13),6:(1,7),7:(9,13)}
 
 def components(im):
     remaining={(x,y) for y in range(im.height) for x in range(im.width) if im.getpixel((x,y))[3]}
@@ -26,6 +27,7 @@ def components(im):
 
 def main():
     failures=[]; palette=set()
+    run_centers=[]
     for name in NAMES:
         im=Image.open(ROOT/name).convert("RGBA"); groups=components(im)
         if im.size!=(24,32): failures.append(f"{name}: canvas {im.size}")
@@ -46,7 +48,18 @@ def main():
         if not 9<=trunk<=12: failures.append(f"{name}: trunk {trunk}, expected 9..12")
         if loose: failures.append(f"{name}: {loose} loose pixels in {len(groups)-1} secondary components")
         if name in GROUNDED and base!=31: failures.append(f"{name}: base y{base}, expected y31")
-        print(f"{name}: figure {width}x{height}, base y{base}, pixels {count}, trunk {trunk}, loose {loose}")
+        cadence=""
+        if name.startswith('run'):
+            frame=int(name[3]); feet=[x for x,y in main if 28<=y<=31]
+            opening=max(feet)-min(feet)+1 if feet else 0
+            lo_f,hi_f=FOOT_RANGES[frame]
+            if not lo_f<=opening<=hi_f: failures.append(f"{name}: foot opening {opening}, expected {lo_f}..{hi_f}")
+            torso_x=[x for x,y in main if 10<=y<=20]
+            center=(min(torso_x)+max(torso_x))/2; run_centers.append((name,center))
+            cadence=f", feet {opening}, torso center {center:.1f}"
+        print(f"{name}: figure {width}x{height}, base y{base}, pixels {count}, trunk {trunk}, loose {loose}{cadence}")
+    for (left,ca),(right,cb) in zip(run_centers,run_centers[1:]):
+        if abs(ca-cb)>2: failures.append(f"{left}->{right}: torso center shift {abs(ca-cb):.1f}, expected <=2")
     if len(palette)>15: failures.append(f"shared palette {len(palette)}, expected <=15")
     if any(channel not in VALID for color in palette for channel in color): failures.append("non-MD color")
     if failures:

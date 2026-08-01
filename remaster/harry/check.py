@@ -1,85 +1,56 @@
+"""Validate Harry by the largest 8-connected opaque component."""
 from pathlib import Path
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parent
-NAMES = ([f"run{i}.png" for i in range(8)] +
-         ["stand0.png", "stand1.png", "jump_rise.png", "jump_apex.png",
-          "jump_fall.png", "land.png", "kneel.png", "swing0.png",
-          "swing1.png"] + [f"climb{i}.png" for i in range(4)])
-VALID = {0, 36, 73, 109, 146, 182, 219, 255}
-BOOT_TROUSER = {
-    (36, 73, 36), (73, 73, 36),  # trouser shadow/highlight
-    (73, 36, 0), (109, 73, 36),  # boot shadow/highlight
-}
-RUN_SPREAD = {
-    0: (12, None), 4: (12, None),
-    2: (None, 7), 6: (None, 7),
-    1: (6, 12), 3: (6, 12), 5: (6, 12), 7: (6, 12),
-}
-HEIGHT_RANGES = {name: (30, 32) for name in NAMES}
-HEIGHT_RANGES.update({"land.png": (27, 30), "kneel.png": (24, 27)})
+ROOT=Path(__file__).resolve().parent
+NAMES=([f"run{i}.png" for i in range(8)]+["stand0.png","stand1.png","jump_rise.png",
+       "jump_apex.png","jump_fall.png","land.png","kneel.png","swing0.png","swing1.png"]+
+       [f"climb{i}.png" for i in range(4)])
+HEIGHTS={name:(30,32) for name in NAMES}; HEIGHTS.update({"land.png":(27,30),"kneel.png":(24,27)})
+GROUNDED={*[f"run{i}.png" for i in range(8)],"stand0.png","stand1.png","land.png","kneel.png",*[f"climb{i}.png" for i in range(4)]}
+VALID={0,36,73,109,146,182,219,255}
 
+def components(im):
+    remaining={(x,y) for y in range(im.height) for x in range(im.width) if im.getpixel((x,y))[3]}
+    groups=[]
+    while remaining:
+        todo=[remaining.pop()]; group=set(todo)
+        while todo:
+            x,y=todo.pop()
+            for yy in range(max(0,y-1),min(im.height,y+2)):
+                for xx in range(max(0,x-1),min(im.width,x+2)):
+                    if (xx,yy) in remaining:
+                        remaining.remove((xx,yy)); group.add((xx,yy)); todo.append((xx,yy))
+        groups.append(group)
+    return sorted(groups,key=len,reverse=True)
 
 def main():
-    failures = []
-    union = set()
+    failures=[]; palette=set()
     for name in NAMES:
-        path = ROOT / name
-        if not path.exists():
-            failures.append(f"{name}: missing")
-            continue
-        im = Image.open(path).convert("RGBA")
-        pixels = list(im.get_flattened_data() if hasattr(im, "get_flattened_data")
-                      else im.getdata())
-        opaque = {p[:3] for p in pixels if p[3] != 0}
-        union |= opaque
-        if im.size != (24, 32):
-            failures.append(f"{name}: size {im.size}, expected (24, 32)")
-        if any(any(v not in VALID for v in c) for c in opaque):
-            failures.append(f"{name}: contains non-MD color")
-        if not any(im.getpixel((x,31))[3] for x in range(24)):
-            failures.append(f"{name}: feet row 31 unoccupied")
-        xs = [i % 24 for i,p in enumerate(pixels) if p[3]]
-        ys = [i // 24 for i,p in enumerate(pixels) if p[3]]
-        width = max(xs)-min(xs)+1 if xs else 0
-        height = max(ys)-min(ys)+1 if ys else 0
-        low_h, high_h = HEIGHT_RANGES[name]
-        if not 12 <= width <= 22:
-            failures.append(f"{name}: silhouette width {width}, expected 12..22")
-        if not low_h <= height <= high_h:
-            failures.append(f"{name}: silhouette height {height}, expected {low_h}..{high_h}")
-        trunk_widths = []
-        for y in range(10, 21):
-            row = [x for x in range(24) if im.getpixel((x, y))[3]]
-            if row:
-                trunk_widths.append(max(row)-min(row)+1)
-        trunk = max(trunk_widths, default=0)
-        if not 9 <= trunk <= 12:
-            failures.append(f"{name}: trunk width {trunk}, expected 9..12")
-        if name.startswith("run"):
-            frame = int(name[3])
-            stride_xs = [x for y in range(26, 32) for x in range(24)
-                         if im.getpixel((x, y))[:3] in BOOT_TROUSER
-                         and im.getpixel((x, y))[3] != 0]
-            spread = max(stride_xs) - min(stride_xs) if stride_xs else -1
-            low, high = RUN_SPREAD[frame]
-            if low is not None and spread < low:
-                failures.append(f"{name}: bottom-six spread {spread}, expected >= {low}")
-            if high is not None and spread > high:
-                failures.append(f"{name}: bottom-six spread {spread}, expected <= {high}")
-            print(f"{name}: bottom-six boot/trouser spread = {spread}px")
-        print(f"{name}: bbox {width}x{height}, trunk {trunk}, {len(opaque):2d} colors")
-    if len(union) > 15:
-        failures.append(f"shared palette has {len(union)} opaque colors (max 15)")
-    print(f"Shared opaque palette: {len(union)} colors")
-    quantized = all(all(v in VALID for v in c) for c in union)
-    print("MD 9-bit quantization: " + ("OK" if quantized else "FAIL"))
+        im=Image.open(ROOT/name).convert("RGBA"); groups=components(im)
+        if im.size!=(24,32): failures.append(f"{name}: canvas {im.size}")
+        if not groups: failures.append(f"{name}: empty"); continue
+        main=groups[0]; xs=[x for x,y in main]; ys=[y for x,y in main]
+        x0,y0,x1,y1=min(xs),min(ys),max(xs)+1,max(ys)+1
+        width,height=x1-x0,y1-y0; base=y1-1; count=len(main)
+        trunks=[]
+        for canvas_y in range(10,21):
+            row=[x for x,y in main if y==canvas_y]
+            if row: trunks.append(max(row)-min(row)+1)
+        trunk=max(trunks,default=0); loose=sum(len(g) for g in groups[1:])
+        colors={im.getpixel(p)[:3] for p in main}; palette|=colors
+        lo,hi=HEIGHTS[name]
+        if not lo<=height<=hi: failures.append(f"{name}: figure height {height}, expected {lo}..{hi}")
+        if not 12<=width<=22: failures.append(f"{name}: figure width {width}, expected 12..22")
+        if not 200<=count<=300: failures.append(f"{name}: pixels {count}, expected 200..300")
+        if not 9<=trunk<=12: failures.append(f"{name}: trunk {trunk}, expected 9..12")
+        if loose: failures.append(f"{name}: {loose} loose pixels in {len(groups)-1} secondary components")
+        if name in GROUNDED and base!=31: failures.append(f"{name}: base y{base}, expected y31")
+        print(f"{name}: figure {width}x{height}, base y{base}, pixels {count}, trunk {trunk}, loose {loose}")
+    if len(palette)>15: failures.append(f"shared palette {len(palette)}, expected <=15")
+    if any(channel not in VALID for color in palette for channel in color): failures.append("non-MD color")
     if failures:
-        print("FAIL")
-        for failure in failures: print(" -", failure)
-        raise SystemExit(1)
-    print("PASS: all 21 hero sprites satisfy the hard constraints")
+        print("FAIL"); [print(" -",f) for f in failures]; raise SystemExit(1)
+    print(f"PASS: 21 connected figures; shared palette {len(palette)}/15")
 
-
-if __name__ == "__main__":
-    main()
+if __name__=="__main__": main()

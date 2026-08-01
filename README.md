@@ -1,80 +1,172 @@
 # Pitfall! — Atari 2600 → Sega Mega Drive
 
-A faithful conversion of **Pitfall!** (Activision, 1982) to the Sega Mega
-Drive / Genesis, written in **C with SGDK 2.11** as a clean behavioral
+A conversion of **Pitfall!** (Activision, 1982) to the Sega Mega Drive /
+Genesis, written in **C with SGDK 2.11** as a clean behavioral
 reimplementation guided by Thomas Jentzsch's commented disassembly
 (romhacking.net document 521).
 
-> This repository contains **no original game data**. The disassembly is
-> downloaded into `third_party/` (gitignored) at build time and parsed by
-> `tools/gen_assets.py`, which generates the sprite/color/table data into
-> `src/gen/` (also gitignored). Without that download the project does not
-> build. The C sources implement the game's documented behavior; variable
-> names follow the disassembly so every rule can be audited against it.
+The repository holds two things:
 
-## Approach
+- a **1:1 port** of the original game — tag **[`v0.0.1`](../../releases/tag/v0.0.1)**;
+- a **remaster** on top of it (current `main`): original 16-bit artwork,
+  a taller playfield, parallax backdrop and a floating HUD, with the
+  gameplay logic left untouched.
 
-- All game logic runs in original 2600 coordinates and frame counters:
-  the bidirectional room LFSR (taps verified bit-exact against the
-  disassembly, 255 rooms, 1 step on the surface / 3 underground), the
-  32-entry jump curve, the liana's 8-bit phase-accumulator pendulum, BCD
-  score/timer, the quicksand animation windows, the croco open/closed jaw
-  bounds — all ported operation-for-operation.
-- Only the renderer converts: **H40 320×224**, one 2600 pixel = 2×1 MD
-  pixels (exact aspect), scanlines 1:1, content centered in 224 lines.
-  Background bands are plane tiles (the 40 playfield pixels map exactly to
-  the 40 tile columns); Harry/objects/liana/branches are hardware sprites.
-  The liana is re-plotted per scanline each frame with the same
-  accumulator walk the 2600 kernel runs.
-- Sound: the original plays everything on one TIA channel with the 4-bit
-  poly waveform. The SN76489's periodic noise has the same character and
-  reaches the low dirge notes, so effects run on PSG periodic noise clocked
-  by channel 2, stepping through the original frequency table every 4th
-  frame.
+> No original game data is committed here. The disassembly is downloaded
+> into `third_party/` (gitignored) at build time and parsed by
+> `tools/gen_assets.py`, which generates sprite/color/table data into
+> `src/gen/` (also gitignored). The C sources implement the game's
+> documented behavior; variable names follow the disassembly so every
+> rule can be audited against it.
+
+## How the port works
+
+**All game logic runs in original 2600 coordinates and frame counters.**
+The bidirectional room LFSR (taps verified bit-exact, 255 rooms, one step
+on the surface and three underground), the 32-entry jump curve, the
+liana's 8-bit phase-accumulator pendulum, BCD score/timer, the quicksand
+animation windows and the crocodile jaw bounds are all ported
+operation-for-operation. Constants come from cycle counting and table
+tracing in the disassembly, never from eyeballing screenshots.
+
+**Only the renderer converts.** H40 320×224; one 2600 pixel = 2×1 MD
+pixels (exact aspect). Background bands are plane tiles — the 40
+playfield pixels map exactly onto the 40 tile columns — while Harry,
+objects, the liana and branches are hardware sprites.
+
+Details worth knowing if you read the code:
+
+- **Collision is pixel-exact, not AABB.** `pat_hit()` ANDs the actual
+  sprite pattern rows from the disassembly, so a jump clears a log by the
+  same pixel it does on the 2600. Visual art never affects collision:
+  gameplay always uses the original masks.
+- **TIA register semantics are reproduced in the frame pipeline**
+  (prep → latch collisions → render → post-kernel → vblank logic).
+  Collisions are latched where the kernel would latch them and consumed
+  in the next section; respawn clears the latch (the original's `CXCLR`).
+- **Playfield priority tricks are reproduced with plane/sprite priority
+  bits**: the ground bands are high priority so they swallow Harry as he
+  sinks into water/tar, and he rides above them while on the surface.
+- **The liana** is a per-scanline accumulator walk, as in the kernel. It
+  is drawn with pre-baked slope-segment sprites (14 variants) plus one
+  dynamically plotted tail tile — the naive "re-plot every scanline into
+  dynamic tiles" version cost ~40% of a frame on the 68000.
+- **Sound**: the original plays everything on one TIA channel with a
+  4-bit poly waveform. Effects run on SN76489 periodic noise clocked by
+  channel 2, stepping the original frequency table every 4th frame; the
+  log-graze rattle uses white noise, which is what `AUDC=7` actually is.
+- **Remaster rendering** maps 2600 lines through a per-band vertical LUT
+  (`yMapTab`): the Activision strip and the wasted sky are gone, the
+  jungle band grows 1.5× and the cave 2×. Sprites are anchored by their
+  feet through that map, so the same logic positions land on the
+  stretched bands. Parallax follows Harry's own movement (layers repeat
+  every 256 px so any scroll offset is seam-free).
+
+Known differences from the original are tracked in
+[`docs/deviations.md`](docs/deviations.md).
 
 ## Building
 
-Requires SGDK 2.11 at `C:\SGDK`, a JDK, and Python 3. Windows/PowerShell:
+Requires **SGDK 2.11** at `C:\SGDK`, a JDK and **Python 3** (with Pillow).
+Windows / PowerShell:
 
 ```powershell
-.\build.ps1          # fetches the disassembly, generates assets, builds
-                     # -> out/rom.bin
+.\build.ps1              # fetch disassembly, generate assets, build -> out/rom.bin
+.\build.ps1 -Playtest    # same, but deaths don't consume lives (map exploration)
+.\build.ps1 clean
 ```
+
+The first build downloads the disassembly into `third_party/` and runs
+`tools/gen_assets.py`, which parses it and emits `src/gen/assets.c|h`.
+The generator is anchored on labels: if a label is missing it fails loudly
+instead of producing silently wrong data.
+
+## Swapping the artwork
+
+All remaster art lives in `remaster/` as plain PNGs, converted at build
+time. To change something, edit the PNG and rebuild — no tooling in
+between.
+
+| folder | contents | canvas |
+|---|---|---|
+| `remaster/harry/` | 21 animation frames (`run0..run7`, `stand0/1`, `jump_rise/apex/fall`, `land`, `kneel`, `swing0/1`, `climb0..3`) | 24×32, feet on row 31, facing right |
+| `remaster/objects/` | crocodiles, cobra, scorpion, rolling logs, treasures, oil | 16×16 (crocs and oil 32×16) |
+| `remaster/bgskin/` | canopy, trunk, soil, cave, floor, water, ladder, parallax layers | see `bgskin/check.py` |
+| `remaster/props/` | campfire (4 frames), brick wall, HUD font, lives icon | see `props/check.py` |
+
+Rules the generator enforces:
+
+- **Palette budget**: each pack shares one palette of at most 15 colors,
+  quantized to the Mega Drive's 9-bit RGB (channels in
+  `{0,36,73,109,146,182,219,255}`). `bgskin` → PAL0, `harry` → PAL1,
+  `objects` → PAL2, `props` → PAL3.
+- **Transparency** is alpha < 128.
+- **Sizes are fixed** — the tile emitter assumes them.
+
+Every pack has `generate.py` (the script that draws it) and `check.py`
+(the validator). Run the validator after editing:
+
+```powershell
+cd remaster\harry ; python check.py
+```
+
+The validators encode the lessons that cost the most time: they measure
+the **largest connected figure**, not the bounding box (stray pixels
+otherwise hide a wrong-sized sprite), and they assert scale consistency —
+body height 30–32 px, torso width 9–12 px in every frame, and a run cycle
+whose foot spread alternates wide → medium → narrow → medium.
+
+Rebuild after editing art: `build.ps1` compares PNG timestamps against
+the generated assets and regenerates automatically.
 
 ## Verification
 
-- `tests/test_lfsr.c` (host): the 255-room sequence, forward, backward and
-  the underground triple step, verified against `tools/lfsr_ref.py` (an
-  instruction-level port of the LFSR routines).
-- `tests/host_sim.c` (host): the full game logic compiled for the host with
-  scripted input — boot freeze, run speed, jump profile vs the jump table,
-  hole falls (−100 pts, underground landing), wall bounce, fire death and
-  the falling respawn, treasure scores, timer cadence, croco jaw bounds.
-  Build/run:
+- `tests/test_lfsr.c` (host): the 255-room sequence — forward, backward
+  and the underground triple step — verified against `tools/lfsr_ref.py`,
+  an instruction-level port of the LFSR routines.
+- `tests/host_sim.c` (host): the game logic compiled for the host with
+  scripted input — 35 frame-accurate checks covering boot freeze, run
+  speed, the jump profile against the jump table, hole falls, wall
+  bounce, fire death and respawn, treasure scores, timer cadence and the
+  crocodile jaw bounds:
   ```
   clang -DHOST_TEST -Isrc -Itests -o tests/out/host_sim tests/host_sim.c \
         src/game.c src/room.c src/sound.c src/gen/assets.c
   ```
-- Reference: `dasm pitfall.asm -f3` reproduces the original 4K ROM for
-  side-by-side runs (RetroArch Stella core vs GPGX core, or Kega).
-- Note: MAME's `genesis` driver falsely crashes SGDK ROMs on this setup and
-  `-video none` produces black snapshots — use RetroArch/Kega instead.
+- Reference ROM: `dasm pitfall.asm -f3` reproduces the original 4K image
+  for side-by-side runs (RetroArch's Stella core vs the GPGX core).
+- Note: MAME's `genesis` driver falsely crashes SGDK ROMs on this setup
+  and `-video none` yields black snapshots — use RetroArch or Kega Fusion.
+- Speed: the reliable metric is the **in-game timer vs the emulated frame
+  count** (`retroarch --max-frames=N` is deterministic). A lagging timer
+  means dropped frames.
 
 ## Layout
 
 ```
 build.ps1        SGDK build + asset regeneration
-tools/           fetch script, asset generator, LFSR reference, emu scripts
-third_party/     (gitignored) disassembly, vcs.h, reference ROM
+tools/           fetch script, asset generator, LFSR reference
+third_party/     (gitignored) disassembly + reference ROM
 src/             game.h game.c room.c render.c hud.c sound.c main.c
 src/gen/         (gitignored) generated assets
+remaster/        art packs (PNG + generate.py + check.py per pack)
 tests/           host LFSR test + frame-accurate logic simulation
-docs/            deviations.md — every known difference vs the original
+docs/            deviations.md — known differences vs the original
 ```
 
-## Status
+## Versions
 
-Playable and near-1:1: all scene types, hazards, treasures, underground,
-liana, scorpion, wall, score/timer/lives, death/respawn, game start/end
-freezes, PSG sound. See `docs/deviations.md` for the tracked differences.
-Graphics/sound enhancement is a future phase, out of scope here.
+| tag / branch | what it is |
+|---|---|
+| **`v0.0.1`** | the **1:1 port** — original graphics, sound and layout |
+| `main` | the remaster: new art, taller playfield, parallax, new HUD; identical gameplay logic |
+
+## Credits
+
+Original *Pitfall!* by **David Crane** (Activision, 1982). Disassembly by
+**Thomas Jentzsch**. Mega Drive port by **Paulo Manrique**, developed with
+AI assistance.
+
+## License
+
+[Unlicense](LICENSE) — public domain.

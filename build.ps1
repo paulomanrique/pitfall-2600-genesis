@@ -1,8 +1,9 @@
 # build.ps1 — builds the ROM with SGDK (Windows / PowerShell).
-# Usage:  .\build.ps1          (build)
-#         .\build.ps1 clean    (clean)
+# Usage:  .\build.ps1              (build)
+#         .\build.ps1 -Playtest    (build with infinite lives)
+#         .\build.ps1 clean        (clean)
 
-param([string]$target = "")
+param([string]$target = "", [switch]$Playtest)
 
 $repo = $PSScriptRoot
 
@@ -37,9 +38,9 @@ $jdk = Get-ChildItem "$env:ProgramFiles\Eclipse Adoptium\jdk-21*\bin\java.exe" -
 if ($jdk) { $env:JAVA_HOME = $jdk.Directory.Parent.FullName }
 $env:Path = "C:\SGDK\bin;$env:JAVA_HOME\bin;" + $env:Path
 
-# remaster playtest switch: deaths don't consume lives (drop the flag to
-# restore the faithful 3-life rule; host tests never see it)
-$extraFlags = "EXTRA_FLAGS=-DINFINITE_LIVES=1"
+# -Playtest: deaths don't consume lives, for exploring the map. Released
+# builds keep the original 3-life rule; host tests never see the flag.
+$extraFlags = if ($Playtest) { "EXTRA_FLAGS=-DINFINITE_LIVES=1" } else { "EXTRA_FLAGS=" }
 
 if ($forceClean) {
     & "C:\SGDK\bin\make.exe" -f "C:\SGDK\makefile.gen" clean | Out-Null

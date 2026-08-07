@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Validate assets/pc/atlas.{png,json} against the Mega Drive pack geometry.
+
+Checks:
+  - every expected name is present exactly once
+  - every frame is exactly 4x its Mega Drive counterpart (w/h and md_w/md_h)
+  - no frame is empty (has at least one non-zero alpha pixel)
+  - alpha channel is preserved (atlas is RGBA; sprites have transparency)
+  - anchors reproduce Mega Drive anchoring when divided by 4
+  - background tiles that should wrap still match on their seam edges
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[1]
+OUT = ROOT / "assets" / "pc"
+REF = ROOT / "remaster" / "reference"
+SCALE = 4
+
+# Expected frames — same names as Mega Drive pack files (no extension).
+HARRY = [
+    *[f"run{i}" for i in range(8)],
+    "stand0",
+    "stand1",
+    "jump_rise",
+    "jump_apex",
+    "jump_fall",
+    "land",
+    "kneel",
+    "swing0",
+    "swing1",
+    *[f"climb{i}" for i in range(4)],
+]
+OBJECTS = [
+    *[f"log{i}" for i in range(4)],
+    "cobra0",
+    "cobra1",
+    "croc0",
+    "croc1",
+    "scorpion0",
+    "scorpion1",
+    "moneybag",
+    "silverbar",
+    "goldbar",
+    "ring",
+    "oil",
+]
+PROPS = ["fire0", "fire1", "fire2", "fire3", "wall", "hat"]
+BG = [
+    "canopy_fill",
+    "trunk",
+    "dirt_top",
+    "dirt_strata",
+    "cave_fill",
+    "cave_floor",
+    "water",
+    "ladder",
+    "ceiling",
+    "bg_mountains",
+    "bg_treeline",
+]
+
+EXPECTED = (
+    [("harry", n) for n in HARRY]
+    + [("objects", n) for n in OBJECTS]
+    + [("props", n) for n in PROPS]
+    + [("bgskin", n) for n in BG]
+)
+
+# MD canvas sizes by name (for names that live under remaster/* packs).
+MD_SIZE_OVERRIDES = {
+    "croc0": (32, 16),
+    "croc1": (32, 16),
+    "oil": (32, 16),
+    "fire0": (16, 24),
+    "fire1": (16, 24),
+    "fire2": (16, 24),
+    "fire3": (16, 24),
+    "wall": (16, 32),
+    "hat": (16, 16),
+    "bg_mountains": (256, 48),
+    "bg_treeline": (256, 24),
+    "canopy_fill": (32, 32),
+    "trunk": (8, 48),
+    "dirt_top": (32, 16),
+    "dirt_strata": (32, 8),
+    "cave_fill": (32, 32),
+    "cave_floor": (32, 8),
+    "water": (32, 16),
+    "ladder": (16, 16),
+    "ceiling": (32, 16),
+}
+
+SEAM_X = {"oil", "bg_mountains", "bg_treeline", "canopy_fill", "dirt_top",
+          "dirt_strata", "cave_fill", "water", "ceiling", "cave_floor"}
+SEAM_Y = {"wall", "trunk", "canopy_fill", "cave_fill", "ladder"}
+
+
+def md_size(pack: str, name: str) -> tuple[int, int]:
+    if name in MD_SIZE_OVERRIDES:
+        return MD_SIZE_OVERRIDES[name]
+    if pack == "harry":
+        return (24, 32)
+    if pack == "objects":
+        return (16, 16)
+    raise KeyError(f"unknown size for {pack}/{name}")
+
+
+def load_md_sprite(pack: str, name: str) -> Image.Image | None:
+    """Load the committed Mega Drive PNG if present (for anchor cross-check)."""
+    # Prefer remaster/<pack>/ then remaster/reference/<pack>/
+    for base in (ROOT / "remaster" / pack, REF / pack):
+        path = base / f"{name}.png"
+        if path.exists():
+            return Image.open(path).convert("RGBA")
+    return None
+
+
+def content_offset(im: Image.Image) -> tuple[int, int, int, int] | None:
+    """Return (x0, y0, w, h) of non-transparent content, or None if empty."""
+    bbox = im.getchannel("A").getbbox()
+    if not bbox:
+        return None
+    x0, y0, x1, y1 = bbox
+    return x0, y0, x1 - x0, y1 - y0
+
+
+def edges_match(im: Image.Image, axis: str) -> bool:
+    px = im.load()
+    if axis == "x":
+        for y in range(im.height):
+            if px[0, y] != px[im.width - 1, y]:
+                return False
+        return True
+    if axis == "y":
+        for x in range(im.width):
+            if px[x, 0] != px[x, im.height - 1]:
+                return False
+        return True
+    raise ValueError(axis)
+
+
+def main() -> int:
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    atlas_path = OUT / "atlas.png"
+    json_path = OUT / "atlas.json"
+    if not atlas_path.exists():
+        print(f"FAIL: missing {atlas_path}")
+        return 1
+    if not json_path.exists():
+        print(f"FAIL: missing {json_path}")
+        return 1
+
+    meta = json.loads(json_path.read_text(encoding="utf-8"))
+    atlas = Image.open(atlas_path)
+    if atlas.mode != "RGBA":
+        errors.append(f"atlas mode is {atlas.mode}, expected RGBA")
+    atlas = atlas.convert("RGBA")
+
+    aw = meta.get("atlas", {}).get("w")
+    ah = meta.get("atlas", {}).get("h")
+    if aw != atlas.width or ah != atlas.height:
+        errors.append(
+            f"atlas.json size {aw}x{ah} != image {atlas.width}x{atlas.height}"
+        )
+
+    frames = meta.get("frames", [])
+    by_name: dict[str, dict] = {}
+    for f in frames:
+        n = f["name"]
+        if n in by_name:
+            errors.append(f"duplicate frame name: {n}")
+        by_name[n] = f
+
+    expected_names = [n for _, n in EXPECTED]
+    missing = [n for n in expected_names if n not in by_name]
+    extra = [n for n in by_name if n not in expected_names]
+    if missing:
+        errors.append(f"missing frames: {missing}")
+    if extra:
+        warnings.append(f"extra frames (ok if intentional): {extra}")
+
+    pack_for = {n: p for p, n in EXPECTED}
+
+    for name in expected_names:
+        if name not in by_name:
+            continue
+        f = by_name[name]
+        pack = f.get("pack")
+        if pack != pack_for[name]:
+            errors.append(f"{name}: pack={pack!r}, expected {pack_for[name]!r}")
+
+        md_w, md_h = md_size(pack_for[name], name)
+        if f.get("md_w") != md_w or f.get("md_h") != md_h:
+            errors.append(
+                f"{name}: md size {f.get('md_w')}x{f.get('md_h')}, "
+                f"expected {md_w}x{md_h}"
+            )
+        exp_w, exp_h = md_w * SCALE, md_h * SCALE
+        if f.get("w") != exp_w or f.get("h") != exp_h:
+            errors.append(
+                f"{name}: frame {f.get('w')}x{f.get('h')}, "
+                f"expected {exp_w}x{exp_h} (4x MD)"
+            )
+
+        # Extract sub-image.
+        x, y, w, h = f["x"], f["y"], f["w"], f["h"]
+        if x < 0 or y < 0 or x + w > atlas.width or y + h > atlas.height:
+            errors.append(f"{name}: rect out of atlas bounds")
+            continue
+        tile = atlas.crop((x, y, x + w, y + h))
+
+        # Non-empty.
+        bbox = tile.getchannel("A").getbbox()
+        if bbox is None:
+            errors.append(f"{name}: empty (no opaque/translucent pixels)")
+            continue
+
+        # Alpha preserved: sprite packs must have at least one transparent pixel
+        # (chroma key). Solid bg tiles may be fully opaque — that's fine.
+        raw = tile.tobytes()
+        alphas = {raw[i + 3] for i in range(0, len(raw), 4)}
+        if pack in ("harry", "objects", "props"):
+            if 0 not in alphas:
+                errors.append(f"{name}: no transparent pixels (alpha not preserved?)")
+            if max(alphas) == 0:
+                errors.append(f"{name}: fully transparent")
+
+        # Anchors: top-left of the PC canvas maps to MD canvas origin.
+        # Stored at PC scale; dividing by 4 recovers the MD-space offset (0,0).
+        ax, ay = f.get("anchor_x", None), f.get("anchor_y", None)
+        if ax is None or ay is None:
+            errors.append(f"{name}: missing anchor_x/anchor_y")
+        else:
+            if ax // SCALE != 0 or ay // SCALE != 0:
+                errors.append(
+                    f"{name}: anchor ({ax},{ay})/4 = ({ax // SCALE},{ay // SCALE}), "
+                    f"expected (0,0) MD canvas origin"
+                )
+            if ax % SCALE or ay % SCALE:
+                errors.append(
+                    f"{name}: anchor ({ax},{ay}) not divisible by {SCALE}"
+                )
+
+        # Cross-check feet-bottom anchoring against the MD sprite when available.
+        # Content bottom row of the PC frame, divided by 4, should match MD.
+        md_im = load_md_sprite(pack_for[name], name)
+        if md_im is not None and pack_for[name] in ("harry", "objects", "props"):
+            md_off = content_offset(md_im)
+            pc_off = content_offset(tile)
+            if md_off and pc_off:
+                md_x0, md_y0, md_cw, md_ch = md_off
+                pc_x0, pc_y0, pc_cw, pc_ch = pc_off
+                # Bottom of content should sit on the bottom row of the canvas
+                # for grounded sprites (y0 + ch == h for both, within rounding).
+                md_bottom = md_y0 + md_ch
+                pc_bottom = pc_y0 + pc_ch
+                if md_bottom == md_im.height and abs(pc_bottom - tile.height) > 1:
+                    # MD was feet-bottom; PC should be too (allow 1px LANCZOS bleed).
+                    warnings.append(
+                        f"{name}: MD content bottom={md_bottom}/{md_im.height}, "
+                        f"PC bottom={pc_bottom}/{tile.height}"
+                    )
+                # Horizontal centre: midpoints should agree within ~1 MD pixel.
+                md_mid = md_x0 + md_cw / 2
+                pc_mid = (pc_x0 + pc_cw / 2) / SCALE
+                if abs(md_mid - pc_mid) > 1.5:
+                    warnings.append(
+                        f"{name}: content centre MD={md_mid:.1f} vs PC/4={pc_mid:.1f}"
+                    )
+
+        # Seam checks for tileable textures.
+        if name in SEAM_X and not edges_match(tile, "x"):
+            errors.append(f"{name}: X edges do not match (not tileable horizontally)")
+        if name in SEAM_Y and not edges_match(tile, "y"):
+            errors.append(f"{name}: Y edges do not match (not tileable vertically)")
+
+    # Report.
+    print(f"atlas: {atlas.width}x{atlas.height}  frames: {len(frames)}")
+    print(f"expected: {len(EXPECTED)}  present: {len(by_name)}")
+    if warnings:
+        print("warnings:")
+        for w in warnings:
+            print(f"  - {w}")
+    if errors:
+        print("FAIL:")
+        for e in errors:
+            print(f"  - {e}")
+        return 1
+    print("OK: all checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

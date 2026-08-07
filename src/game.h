@@ -11,6 +11,8 @@
 
 #ifdef HOST_TEST
 #include "host_stub.h"
+#elif defined(PC_BUILD)
+#include "pc/sgdk_pc.h"
 #else
 #include <genesis.h>
 #endif

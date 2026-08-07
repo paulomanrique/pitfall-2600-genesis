@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import struct
 import zlib
 import colorsys
@@ -26,7 +27,7 @@ SRC = REF / "sprites" / "sources"
 LAYERS = REF / "background-layers"
 OUT = ROOT / "assets" / "pc"
 SCALE = 4
-PAD = 1  # transparent padding between atlas frames
+PAD = 2  # transparent guard pixels on every side of every atlas frame
 
 # These are the frames whose geometry was corrected after the full-colour
 # chroma sheets were rendered.  The committed Mega Drive frame supplies the
@@ -271,7 +272,372 @@ def bg_tile_fullcolor(
     im = Image.open(source).convert("RGBA").crop(crop).resize(size, Image.Resampling.LANCZOS)
     if not keep_alpha:
         im.putdata([(r, g, b, 255) for r, g, b, a in _rgba_pixels(im)])
-    return sanitize_alpha(force_seam(im, axes))
+    return sanitize_alpha(force_seam(soften_tile_seams(im, axes), axes))
+
+
+def soften_tile_seams(im: Image.Image, axes: str, band: int = 12) -> Image.Image:
+    """Cross-fade opposite edge bands without flattening the source detail.
+
+    A tile seam is the transition from the last sample back to the first, not
+    merely a requirement that those two samples are equal.  Blending paired
+    pixels over a short band makes that transition behave like an ordinary
+    interior texture step.  The outermost pair receives the same average, so
+    the legacy exact-edge invariant is retained too.
+    """
+    out = im.convert("RGBA").copy()
+
+    if "x" in axes:
+        width = min(band, out.width // 2)
+        source = out.copy()
+        src = source.load()
+        px = out.load()
+        for d in range(width):
+            amount = (d / width) ** 2
+            left, right = d, out.width - 1 - d
+            for y in range(out.height):
+                a, b = src[left, y], src[right, y]
+                edge = tuple(
+                    round((av + bv) / 2)
+                    for av, bv in zip(src[0, y], src[out.width - 1, y])
+                )
+                px[left, y] = tuple(
+                    round(ev * (1.0 - amount) + av * amount)
+                    for ev, av in zip(edge, a)
+                )
+                px[right, y] = tuple(
+                    round(ev * (1.0 - amount) + bv * amount)
+                    for ev, bv in zip(edge, b)
+                )
+
+    if "y" in axes:
+        height = min(band, out.height // 2)
+        source = out.copy()
+        src = source.load()
+        px = out.load()
+        for d in range(height):
+            amount = (d / height) ** 2
+            top, bottom = d, out.height - 1 - d
+            for x in range(out.width):
+                a, b = src[x, top], src[x, bottom]
+                edge = tuple(
+                    round((av + bv) / 2)
+                    for av, bv in zip(src[x, 0], src[x, out.height - 1])
+                )
+                px[x, top] = tuple(
+                    round(ev * (1.0 - amount) + av * amount)
+                    for ev, av in zip(edge, a)
+                )
+                px[x, bottom] = tuple(
+                    round(ev * (1.0 - amount) + bv * amount)
+                    for ev, bv in zip(edge, b)
+                )
+
+    return out
+
+
+def match_reference_mean(im: Image.Image, reference: Image.Image) -> Image.Image:
+    """Shift RGB means toward the MD material while retaining local detail."""
+    out = im.convert("RGBA")
+    reference = reference.convert("RGBA")
+
+    def mean_rgb(image: Image.Image) -> tuple[float, float, float]:
+        totals = [0.0, 0.0, 0.0]
+        alpha_total = 0.0
+        for r, g, b, a in _rgba_pixels(image):
+            if not a:
+                continue
+            alpha_total += a
+            totals[0] += r * a
+            totals[1] += g * a
+            totals[2] += b * a
+        if not alpha_total:
+            raise RuntimeError("cannot colour-match an empty image")
+        return tuple(total / alpha_total for total in totals)
+
+    target = mean_rgb(reference)
+    # Repeat because channel clipping can leave a small residual after a
+    # single shift, especially for cave_fill's nearly black blue channel.
+    for _ in range(4):
+        current = mean_rgb(out)
+        shifts = tuple(target[i] - current[i] for i in range(3))
+        data = []
+        for r, g, b, a in _rgba_pixels(out):
+            rgb = (r, g, b)
+            data.append(
+                tuple(
+                    max(0, min(255, round(rgb[i] + shifts[i])))
+                    for i in range(3)
+                )
+                + (a,)
+            )
+        out.putdata(data)
+    return out
+
+
+def material_tile_fullcolor(
+    name: str,
+    source: Image.Image,
+    crop: tuple[int, int, int, int],
+    size: tuple[int, int],
+    axes: str,
+    detail_strength: float = 0.34,
+) -> Image.Image:
+    """Build a 4x material tile from an MD guide and source-sheet detail.
+
+    The committed MD texture owns the material, large shapes, and palette.
+    A curated high-resolution crop contributes only zero-mean local contrast,
+    so scene objects (roots, crocodiles, ladders, and so on) cannot leak into
+    a tile or change what it depicts.
+    """
+    md_path = ROOT / "remaster" / "bgskin" / f"{name}.png"
+    if not md_path.exists():
+        raise RuntimeError(f"missing material guide: {md_path}")
+    guide_md = Image.open(md_path).convert("RGBA")
+    if size != (guide_md.width * SCALE, guide_md.height * SCALE):
+        raise RuntimeError(
+            f"{name}: output {size} is not 4x guide size {guide_md.size}"
+        )
+
+    # NEAREST retains the deliberately authored MD structure; a sub-pixel
+    # blur rounds console-scale corners without erasing thin roots/ripples.
+    guide = guide_md.resize(size, Image.Resampling.NEAREST).filter(
+        ImageFilter.GaussianBlur(radius=0.65)
+    )
+    detail = source.convert("RGBA").crop(crop).convert("L").resize(
+        size, Image.Resampling.LANCZOS
+    )
+    low_frequency = detail.filter(
+        ImageFilter.GaussianBlur(radius=max(3.0, min(size) / 18.0))
+    )
+
+    pixels = []
+    for base, fine, broad in zip(
+        _rgba_pixels(guide), detail.tobytes(), low_frequency.tobytes()
+    ):
+        # Source luminance supplies bark grain, leaf facets, stone texture,
+        # and water shimmer.  Removing its broad component prevents figures
+        # or scene lighting from becoming baked structure in the tile.
+        delta = (fine - broad) * detail_strength
+        pixels.append(
+            tuple(max(0, min(255, round(channel + delta))) for channel in base[:3])
+            + (255,)
+        )
+
+    out = Image.new("RGBA", size)
+    out.putdata(pixels)
+    out = soften_tile_seams(out, axes)
+    out = match_reference_mean(out, guide_md)
+    return sanitize_alpha(force_seam(out, axes))
+
+
+def add_source_luminance_detail(
+    base: Image.Image,
+    source: Image.Image,
+    crop: tuple[int, int, int, int],
+    strength: float = 0.25,
+) -> Image.Image:
+    """Emboss clean, zero-mean source-sheet detail onto authored material."""
+    base = base.convert("RGBA")
+    detail = source.convert("RGBA").crop(crop).convert("L").resize(
+        base.size, Image.Resampling.LANCZOS
+    )
+    broad = detail.filter(
+        ImageFilter.GaussianBlur(radius=max(3.0, min(base.size) / 18.0))
+    )
+    pixels = []
+    for colour, fine, low in zip(
+        _rgba_pixels(base), detail.tobytes(), broad.tobytes()
+    ):
+        delta = (fine - low) * strength
+        pixels.append(
+            tuple(max(0, min(255, round(channel + delta))) for channel in colour[:3])
+            + (colour[3],)
+        )
+    out = Image.new("RGBA", base.size)
+    out.putdata(pixels)
+    return out
+
+
+def canopy_tile_fullcolor(source: Image.Image) -> Image.Image:
+    """Rounded, overlapping leaf masses on a seamless toroidal canvas."""
+    size = (32 * SCALE, 32 * SCALE)
+    out = Image.new("RGBA", size, (8, 22, 3, 255))
+    draw = ImageDraw.Draw(out)
+    rng = random.Random(0xCA70)
+    width, height = size
+
+    # Large shadow/base/highlight ellipses make clustered crowns instead of
+    # grass blades.  Repeating each primitive around the torus lets clusters
+    # cross both edges naturally.
+    masses = []
+    for _ in range(42):
+        cx = rng.randrange(width)
+        cy = rng.randrange(height)
+        rx = rng.randrange(11, 25)
+        ry = rng.randrange(7, 17)
+        colour = rng.choice(((16, 39, 4), (21, 49, 5), (29, 59, 7), (35, 67, 8)))
+        highlight = rng.choice(((49, 82, 11), (58, 91, 13), (43, 76, 9)))
+        masses.append((cx, cy, rx, ry, colour, highlight))
+
+    for cx, cy, rx, ry, colour, highlight in masses:
+        for ox in (-width, 0, width):
+            for oy in (-height, 0, height):
+                box = (cx - rx + ox, cy - ry + oy, cx + rx + ox, cy + ry + oy)
+                shadow = (box[0], box[1] + 4, box[2], box[3] + 4)
+                draw.ellipse(shadow, fill=(5, 15, 2, 255))
+                draw.ellipse(box, fill=colour + (255,))
+                draw.arc(box, 190, 350, fill=highlight + (255,), width=2)
+
+    # Short paired marks read as individual leaves without introducing long
+    # vertical strokes that can be mistaken for lawn or hanging roots.
+    for _ in range(75):
+        x, y = rng.randrange(width), rng.randrange(height)
+        length = rng.randrange(2, 6)
+        colour = rng.choice(((41, 73, 8, 255), (12, 31, 3, 255), (54, 86, 10, 255)))
+        draw.line((x, y, x + length, y - rng.randrange(0, 3)), fill=colour, width=1)
+
+    out = add_source_luminance_detail(out, source, (800, 10, 1150, 140), 0.18)
+    out = soften_tile_seams(out, "xy")
+    reference = Image.open(ROOT / "remaster" / "bgskin" / "canopy_fill.png")
+    return sanitize_alpha(force_seam(match_reference_mean(out, reference), "xy"))
+
+
+def trunk_tile_fullcolor(source: Image.Image) -> Image.Image:
+    """Straight, vertically repeating bark with grain and a lit right edge."""
+    width, height = 8 * SCALE, 48 * SCALE
+    out = Image.new("RGBA", (width, height), (31, 16, 2, 255))
+    draw = ImageDraw.Draw(out)
+    rng = random.Random(0x7A11)
+
+    draw.rectangle((0, 0, 4, height - 1), fill=(12, 7, 1, 255))
+    draw.rectangle((5, 0, 8, height - 1), fill=(22, 11, 1, 255))
+    draw.rectangle((25, 0, 28, height - 1), fill=(48, 27, 4, 255))
+    draw.rectangle((29, 0, 31, height - 1), fill=(66, 39, 7, 255))
+
+    # Narrow vertical fissures and highlights may cross the wrap, but nothing
+    # spans the trunk horizontally; repeated sections therefore never look
+    # like roots, crowns, or a coloured belt around the tree.
+    for _ in range(34):
+        x = rng.randrange(6, 28)
+        y = rng.randrange(height)
+        length = rng.randrange(10, 42)
+        colour = rng.choice(
+            ((18, 9, 1, 255), (43, 23, 3, 255), (57, 32, 5, 255), (74, 43, 8, 255))
+        )
+        for oy in (-height, 0, height):
+            draw.line(
+                (x, y + oy, x + rng.choice((-1, 0, 0, 1)), y + oy + length),
+                fill=colour,
+                width=rng.choice((1, 1, 2)),
+            )
+
+    out = add_source_luminance_detail(out, source, (1245, 230, 1320, 620), 0.18)
+    out = soften_tile_seams(out, "y", band=18)
+    reference = Image.open(ROOT / "remaster" / "bgskin" / "trunk.png")
+    return sanitize_alpha(force_seam(match_reference_mean(out, reference), "y"))
+
+
+def darken_cave_fill(im: Image.Image) -> Image.Image:
+    """Keep MD structure but move its dark olive toward near-black rock."""
+    data = []
+    for r, g, b, a in _rgba_pixels(im.convert("RGBA")):
+        data.append((round(r * 0.38), round(g * 0.38), round(b * 0.38), a))
+    out = Image.new("RGBA", im.size)
+    out.putdata(data)
+    return sanitize_alpha(force_seam(out, "xy"))
+
+
+def dirt_top_tile_fullcolor(source: Image.Image) -> Image.Image:
+    """Ochre pebble crust over visibly darker compacted soil."""
+    width, height = 32 * SCALE, 16 * SCALE
+    out = Image.new("RGBA", (width, height), (125, 78, 10, 255))
+    draw = ImageDraw.Draw(out)
+    rng = random.Random(0xD170)
+    draw.rectangle((0, 0, width - 1, 5), fill=(235, 190, 60, 255))
+    draw.rectangle((0, 6, width - 1, 12), fill=(210, 165, 45, 255))
+
+    # An irregular crust boundary and small embedded pebbles establish a top
+    # surface while leaving most of the tile unmistakably brown soil.
+    points = [(0, 12)]
+    for x in range(0, width + 8, 8):
+        points.append((x, 13 + rng.randrange(0, 8)))
+    points.extend(((width, 0), (0, 0)))
+    draw.polygon(points, fill=(195, 146, 30, 255))
+    for _ in range(54):
+        x = rng.randrange(width)
+        y = rng.randrange(2, height)
+        radius = rng.choice((1, 1, 2))
+        colour = rng.choice(
+            ((210, 176, 61, 255), (113, 79, 15, 255), (151, 119, 29, 255))
+        )
+        for ox in (-width, 0, width):
+            draw.ellipse(
+                (x + ox - radius, y - radius, x + ox + radius, y + radius),
+                fill=colour,
+            )
+
+    out = add_source_luminance_detail(out, source, (400, 420, 1000, 610), 0.20)
+    out = soften_tile_seams(out, "x")
+    reference = Image.open(ROOT / "remaster" / "bgskin" / "dirt_top.png")
+    return sanitize_alpha(force_seam(match_reference_mean(out, reference), "x"))
+
+
+def dirt_strata_tile_fullcolor(source: Image.Image) -> Image.Image:
+    """Deep compacted soil with sparse, isolated mineral pebbles."""
+    width, height = 32 * SCALE, 8 * SCALE
+    out = Image.new("RGBA", (width, height), (67, 34, 3, 255))
+    draw = ImageDraw.Draw(out)
+    rng = random.Random(0xD18A)
+    draw.rectangle((0, height - 7, width - 1, height - 1), fill=(48, 22, 1, 255))
+    for _ in range(24):
+        x, y = rng.randrange(width), rng.randrange(height)
+        radius = rng.choice((1, 1, 2))
+        colour = rng.choice(
+            ((91, 53, 8, 255), (39, 24, 2, 255), (106, 67, 13, 255))
+        )
+        for ox in (-width, 0, width):
+            draw.ellipse((x + ox - radius, y - radius, x + ox + radius, y + radius), fill=colour)
+    out = add_source_luminance_detail(out, source, (400, 520, 1000, 690), 0.18)
+    out = soften_tile_seams(out, "x", band=10)
+    reference = Image.open(ROOT / "remaster" / "bgskin" / "dirt_strata.png")
+    return sanitize_alpha(force_seam(match_reference_mean(out, reference), "x"))
+
+
+def cave_floor_tile_fullcolor(source: Image.Image) -> Image.Image:
+    """Two staggered rows of rounded stones separated by dark mortar."""
+    width, height = 32 * SCALE, 8 * SCALE
+    out = Image.new("RGBA", (width, height), (15, 8, 0, 255))
+    draw = ImageDraw.Draw(out)
+    rng = random.Random(0xCAFE)
+    for y0, y1, offset in ((1, 16, -10), (15, 31, 5)):
+        x = offset
+        while x < width:
+            stone_w = rng.randrange(23, 35)
+            fill = rng.choice(
+                ((54, 31, 4, 255), (65, 39, 6, 255), (73, 44, 8, 255))
+            )
+            for ox in (-width, 0, width):
+                box = (x + ox, y0, x + ox + stone_w, y1)
+                draw.rounded_rectangle(
+                    box,
+                    radius=6,
+                    fill=fill,
+                    outline=(20, 9, 0, 255),
+                    width=2,
+                )
+                draw.arc(
+                    (box[0] + 2, box[1] + 2, box[2] - 2, box[3] - 2),
+                    190,
+                    340,
+                    fill=(103, 67, 16, 255),
+                    width=2,
+                )
+            x += stone_w - 1
+
+    out = add_source_luminance_detail(out, source, (500, 815, 1000, 900), 0.16)
+    out = soften_tile_seams(out, "x", band=10)
+    reference = Image.open(ROOT / "remaster" / "bgskin" / "cave_floor.png")
+    return sanitize_alpha(force_seam(match_reference_mean(out, reference), "x"))
 
 
 def next_pot(n: int) -> int:
@@ -420,7 +786,9 @@ def build_objects() -> list[dict]:
         canvas, cx, cy = fit_sprite_fullcolor(cell, (tw, th), max_c)
         canvas = geometry_correct_fullcolor(canvas, "objects", name)
         if name == "oil":
-            # Horizontally repeatable hazard — match opposite X edges.
+            # Horizontally repeatable hazard — blend the full edge transition,
+            # rather than only duplicating the two outermost columns.
+            canvas = soften_tile_seams(force_seam(canvas, "x"), "x", band=8)
             canvas = force_seam(canvas, "x")
             canvas = sanitize_alpha(canvas)
         frames.append(
@@ -469,12 +837,11 @@ def build_bg() -> list[dict]:
     forest = Image.open(LAYERS / "forest-background.png")
     trees = Image.open(LAYERS / "trees-foreground.png")
     ground = Image.open(LAYERS / "ground-strip.png")
-    dirt = Image.open(LAYERS / "underground-dirt.png")
     mock = Image.open(REF / "mockup.png")
 
     specs: list[tuple[str, Image.Image, tuple[int, int]]] = []
 
-    # crops/sizes mirror build_remaster_assets.py, sizes * SCALE
+    # Keep the two existing parallax source regions and dimensions unchanged.
     specs.append(
         (
             "bg_mountains",
@@ -502,59 +869,43 @@ def build_bg() -> list[dict]:
     specs.append(
         (
             "canopy_fill",
-            bg_tile_fullcolor(
-                LAYERS / "trees-foreground.png",
-                (0, 0, trees.width, trees.height // 3),
-                (32 * SCALE, 32 * SCALE),
-                "xy",
-            ),
+            canopy_tile_fullcolor(trees),
             (32, 32),
         )
     )
     specs.append(
         (
             "trunk",
-            bg_tile_fullcolor(
-                LAYERS / "trees-foreground.png",
-                (100, trees.height // 5, 350, trees.height),
-                (8 * SCALE, 48 * SCALE),
-                "y",
-            ),
+            trunk_tile_fullcolor(trees),
             (8, 48),
         )
     )
     specs.append(
         (
             "dirt_top",
-            bg_tile_fullcolor(
-                LAYERS / "ground-strip.png",
-                (0, 0, ground.width, ground.height * 2 // 3),
-                (32 * SCALE, 16 * SCALE),
-                "x",
-            ),
+            dirt_top_tile_fullcolor(ground),
             (32, 16),
         )
     )
     specs.append(
         (
             "dirt_strata",
-            bg_tile_fullcolor(
-                LAYERS / "ground-strip.png",
-                (0, ground.height * 2 // 3, ground.width, ground.height),
-                (32 * SCALE, 8 * SCALE),
-                "x",
-            ),
+            dirt_strata_tile_fullcolor(ground),
             (32, 8),
         )
     )
     specs.append(
         (
             "cave_fill",
-            bg_tile_fullcolor(
-                LAYERS / "underground-dirt.png",
-                (0, 0, dirt.width, dirt.height),
-                (32 * SCALE, 32 * SCALE),
-                "xy",
+            darken_cave_fill(
+                material_tile_fullcolor(
+                    "cave_fill",
+                    mock,
+                    (500, 620, 950, 790),
+                    (32 * SCALE, 32 * SCALE),
+                    "xy",
+                    detail_strength=0.22,
+                )
             ),
             (32, 32),
         )
@@ -562,11 +913,13 @@ def build_bg() -> list[dict]:
     specs.append(
         (
             "water",
-            bg_tile_fullcolor(
-                REF / "mockup.png",
-                (445, 435, 1190, 495),
+            material_tile_fullcolor(
+                "water",
+                mock,
+                (700, 440, 755, 485),
                 (32 * SCALE, 16 * SCALE),
                 "x",
+                detail_strength=0.20,
             ),
             (32, 16),
         )
@@ -574,9 +927,10 @@ def build_bg() -> list[dict]:
     specs.append(
         (
             "ceiling",
-            bg_tile_fullcolor(
-                REF / "mockup.png",
-                (0, 505, 1698, 610),
+            material_tile_fullcolor(
+                "ceiling",
+                mock,
+                (400, 510, 900, 600),
                 (32 * SCALE, 16 * SCALE),
                 "x",
             ),
@@ -586,12 +940,7 @@ def build_bg() -> list[dict]:
     specs.append(
         (
             "cave_floor",
-            bg_tile_fullcolor(
-                REF / "mockup.png",
-                (0, 815, 1698, 900),
-                (32 * SCALE, 8 * SCALE),
-                "x",
-            ),
+            cave_floor_tile_fullcolor(mock),
             (32, 8),
         )
     )
@@ -634,7 +983,7 @@ def build_bg() -> list[dict]:
 
 
 def pack_atlas(frames: list[dict]) -> tuple[Image.Image, list[dict]]:
-    """Shelf-pack frames into a power-of-two RGBA atlas with 1px padding."""
+    """Shelf-pack frames with a transparent guard ring around every rect."""
     # Sort by height desc for tighter shelves, but keep a stable secondary key.
     order = sorted(
         range(len(frames)),
@@ -643,7 +992,8 @@ def pack_atlas(frames: list[dict]) -> tuple[Image.Image, list[dict]]:
 
     # Estimate minimum side from total area, then grow until packing succeeds.
     area = sum(
-        (f["image"].width + PAD) * (f["image"].height + PAD) for f in frames
+        (f["image"].width + PAD * 2) * (f["image"].height + PAD * 2)
+        for f in frames
     )
     side = next_pot(max(int(math.ceil(math.sqrt(area * 1.15))), 64))
 
@@ -653,17 +1003,21 @@ def pack_atlas(frames: list[dict]) -> tuple[Image.Image, list[dict]]:
     while True:
         atlas = Image.new("RGBA", (side, side), (0, 0, 0, 0))
         entries = []
-        x = y = shelf_h = 0
+        x = y = PAD
+        shelf_h = 0
         ok = True
         for idx in order:
             f = frames[idx]
             im = f["image"]
             fw, fh = im.size
-            if x + fw > side:
-                x = 0
-                y += shelf_h + PAD
+            if fw + PAD * 2 > side or fh + PAD * 2 > side:
+                ok = False
+                break
+            if x + fw + PAD > side:
+                x = PAD
+                y += shelf_h + PAD * 2
                 shelf_h = 0
-            if y + fh > side:
+            if y + fh + PAD > side:
                 ok = False
                 break
             atlas.alpha_composite(im, (x, y))
@@ -684,7 +1038,7 @@ def pack_atlas(frames: list[dict]) -> tuple[Image.Image, list[dict]]:
                     "md_h": f["md_h"],
                 }
             )
-            x += fw + PAD
+            x += fw + PAD * 2
             shelf_h = max(shelf_h, fh)
         if ok:
             break

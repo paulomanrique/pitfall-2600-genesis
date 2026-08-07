@@ -9,7 +9,9 @@ Checks:
   - no frame is empty (has at least one non-zero alpha pixel)
   - alpha channel is preserved (atlas is RGBA; sprites have transparency)
   - anchors reproduce Mega Drive anchoring when divided by 4
-  - background tiles that should wrap still match on their seam edges
+  - mean colours remain within 40/255 of each Mega Drive counterpart
+  - tile boundary transitions are no harsher than ordinary interior steps
+  - every atlas frame has fully transparent padding on every side
 """
 from __future__ import annotations
 
@@ -23,6 +25,8 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "assets" / "pc"
 REF = ROOT / "remaster" / "reference"
 SCALE = 4
+MAX_MEAN_CHANNEL_DELTA = 40.0
+REQUIRED_PADDING = 2
 EXPECTED_RUN_FOOT_SPREAD = [17, 12, 7, 9, 14, 9, 5, 13]
 
 # Expected frames — same names as Mega Drive pack files (no extension).
@@ -141,19 +145,94 @@ def content_offset(
     return x0, y0, x1 - x0, y1 - y0
 
 
-def edges_match(im: Image.Image, axis: str) -> bool:
-    px = im.load()
+def mean_colour(im: Image.Image) -> tuple[float, float, float]:
+    """Return alpha-weighted RGB, so transparent sprite canvas is ignored."""
+    totals = [0.0, 0.0, 0.0]
+    alpha_total = 0.0
+    raw = im.convert("RGBA").tobytes()
+    for i in range(0, len(raw), 4):
+        alpha = raw[i + 3]
+        if not alpha:
+            continue
+        alpha_total += alpha
+        for channel in range(3):
+            totals[channel] += raw[i + channel] * alpha
+    if not alpha_total:
+        raise ValueError("empty image has no mean colour")
+    return tuple(total / alpha_total for total in totals)
+
+
+def line_difference(im: Image.Image, axis: str, first: int, second: int) -> float:
+    """Mean absolute RGBA difference between two rows or columns."""
+    px = im.convert("RGBA").load()
+    total = 0
+    count = 0
     if axis == "x":
         for y in range(im.height):
-            if px[0, y] != px[im.width - 1, y]:
-                return False
-        return True
-    if axis == "y":
+            a, b = px[first, y], px[second, y]
+            total += sum(abs(a[c] - b[c]) for c in range(4))
+            count += 4
+    elif axis == "y":
         for x in range(im.width):
-            if px[x, 0] != px[x, im.height - 1]:
-                return False
-        return True
-    raise ValueError(axis)
+            a, b = px[x, first], px[x, second]
+            total += sum(abs(a[c] - b[c]) for c in range(4))
+            count += 4
+    else:
+        raise ValueError(axis)
+    return total / count
+
+
+def seam_differences(
+    im: Image.Image, axis: str
+) -> tuple[dict[str, float], float]:
+    """Return each boundary transition and the interior mean difference.
+
+    Checking each boundary separately prevents one perfectly copied edge from
+    hiding a harsh transition on the other side.  A sound tile makes its wrap
+    and both edge-to-neighbour transitions no harsher than ordinary interior
+    transitions.
+    """
+    extent = im.width if axis == "x" else im.height
+    if extent < 4:
+        raise ValueError(f"{axis}-tile extent {extent} is too small")
+    boundary = {
+        "wrap": line_difference(im, axis, extent - 1, 0),
+        "first": line_difference(im, axis, 0, 1),
+        "last": line_difference(im, axis, extent - 2, extent - 1),
+    }
+    interior = sum(
+        line_difference(im, axis, index, index + 1)
+        for index in range(1, extent - 2)
+    ) / (extent - 3)
+    return boundary, interior
+
+
+def frame_padding_is_transparent(
+    atlas: Image.Image, frame: dict, padding: int = REQUIRED_PADDING
+) -> bool:
+    """Check the complete guard ring, including atlas outer boundaries."""
+    x, y, w, h = frame["x"], frame["y"], frame["w"], frame["h"]
+    if (
+        x < padding
+        or y < padding
+        or x + w + padding > atlas.width
+        or y + h + padding > atlas.height
+    ):
+        return False
+    alpha = atlas.getchannel("A")
+    outer = alpha.crop(
+        (x - padding, y - padding, x + w + padding, y + h + padding)
+    )
+    inner = Image.new("L", outer.size, 0)
+    inner.paste(255, (padding, padding, padding + w, padding + h))
+    # Mask out the frame itself; any remaining alpha is padding contamination.
+    guard = Image.new("L", outer.size, 0)
+    outer_raw = outer.tobytes()
+    inner_raw = inner.tobytes()
+    guard.putdata(
+        [value if not inside else 0 for value, inside in zip(outer_raw, inner_raw)]
+    )
+    return guard.getbbox() is None
 
 
 def largest_opaque_component(im: Image.Image) -> set[tuple[int, int]]:
@@ -197,6 +276,9 @@ def main() -> int:
     errors: list[str] = []
     warnings: list[str] = []
     geometry_checked = 0
+    colour_checked = 0
+    seam_checked = 0
+    padding_checked = 0
     run_spreads: dict[int, int] = {}
 
     atlas_path = OUT / "atlas.png"
@@ -267,6 +349,12 @@ def main() -> int:
             continue
         tile = atlas.crop((x, y, x + w, y + h))
         md_im = load_md_sprite(pack_for[name], name)
+
+        padding_checked += 1
+        if not frame_padding_is_transparent(atlas, f):
+            errors.append(
+                f"{name}: missing {REQUIRED_PADDING}px fully transparent padding"
+            )
 
         # Non-empty.
         bbox = tile.getchannel("A").getbbox()
@@ -344,6 +432,22 @@ def main() -> int:
                     )
                 run_spreads[frame] = pc_spread
 
+            # Material/palette guard.  Alpha-weighted means make this useful
+            # for sprites as well as solid background textures, without
+            # transparent canvas pixels biasing either side toward black.
+            colour_checked += 1
+            pc_mean = mean_colour(tile)
+            md_mean = mean_colour(md_im)
+            delta = tuple(abs(pc - md) for pc, md in zip(pc_mean, md_mean))
+            if any(channel > MAX_MEAN_CHANNEL_DELTA for channel in delta):
+                errors.append(
+                    f"{pack_for[name]}/{name}: mean RGB "
+                    f"PC={tuple(round(v, 1) for v in pc_mean)} vs "
+                    f"MD={tuple(round(v, 1) for v in md_mean)}, "
+                    f"delta={tuple(round(v, 1) for v in delta)} "
+                    f"(limit {MAX_MEAN_CHANNEL_DELTA:.0f}/255 per channel)"
+                )
+
         # Cross-check feet-bottom anchoring against the MD sprite when available.
         # Content bottom row of the PC frame, divided by 4, should match MD.
         if md_im is not None and pack_for[name] in ("harry", "objects", "props"):
@@ -370,16 +474,32 @@ def main() -> int:
                         f"{name}: content centre MD={md_mid:.1f} vs PC/4={pc_mid:.1f}"
                     )
 
-        # Seam checks for tileable textures.
-        if name in SEAM_X and not edges_match(tile, "x"):
-            errors.append(f"{name}: X edges do not match (not tileable horizontally)")
-        if name in SEAM_Y and not edges_match(tile, "y"):
-            errors.append(f"{name}: Y edges do not match (not tileable vertically)")
+        # Seam checks compare the wrap and its neighbouring edge transitions
+        # with the mean transition inside the tile.  This rejects a visible
+        # boundary even when a packer simply copied first pixels to last.
+        for axis, names in (("x", SEAM_X), ("y", SEAM_Y)):
+            if name not in names:
+                continue
+            seam_checked += 1
+            boundary, interior = seam_differences(tile, axis)
+            for transition, difference in boundary.items():
+                if difference > interior + 1e-9:
+                    errors.append(
+                        f"{name}: {axis.upper()} {transition} MAD "
+                        f"{difference:.2f} exceeds interior average "
+                        f"{interior:.2f}"
+                    )
 
     # Report.
     print(f"atlas: {atlas.width}x{atlas.height}  frames: {len(frames)}")
     print(f"expected: {len(EXPECTED)}  present: {len(by_name)}")
     print(f"geometry: {geometry_checked} Mega Drive counterparts checked")
+    print(
+        f"colour: {colour_checked} Mega Drive means checked "
+        f"({MAX_MEAN_CHANNEL_DELTA:.0f}/255 channel limit)"
+    )
+    print(f"seams: {seam_checked} transitions checked")
+    print(f"padding: {padding_checked} frame guard rings checked")
     if run_spreads:
         cadence = [run_spreads.get(i, 0) for i in range(8)]
         print(f"run foot spread: {cadence}")

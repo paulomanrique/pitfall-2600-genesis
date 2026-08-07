@@ -14,9 +14,11 @@ import json
 import math
 import struct
 import zlib
+import colorsys
+from collections import deque
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 REF = ROOT / "remaster" / "reference"
@@ -25,6 +27,31 @@ LAYERS = REF / "background-layers"
 OUT = ROOT / "assets" / "pc"
 SCALE = 4
 PAD = 1  # transparent padding between atlas frames
+
+# These are the frames whose geometry was corrected after the full-colour
+# chroma sheets were rendered.  The committed Mega Drive frame supplies the
+# authoritative pose/silhouette; the sheet cut still supplies its colour and
+# high-frequency detail.  Keep this list deliberately narrow: the other 29
+# frames already agree with their Mega Drive counterparts.
+CORRECTED_GEOMETRY = {
+    *(('harry', f'run{i}') for i in range(8)),
+    ('harry', 'stand0'),
+    ('harry', 'stand1'),
+    ('harry', 'jump_rise'),
+    ('harry', 'jump_apex'),
+    ('harry', 'jump_fall'),
+    ('harry', 'land'),
+    ('harry', 'kneel'),
+    ('harry', 'climb2'),
+    ('objects', 'croc0'),
+    ('objects', 'croc1'),
+    ('objects', 'ring'),
+    ('objects', 'oil'),
+    ('props', 'fire0'),
+    ('props', 'fire3'),
+    ('props', 'wall'),
+    ('bgskin', 'ladder'),
+}
 
 # ---------------------------------------------------------------------------
 # Pure helpers mirrored from build_remaster_assets.py (do NOT import that
@@ -107,6 +134,130 @@ def sanitize_alpha(im: Image.Image) -> Image.Image:
     out = Image.new("RGBA", im.size)
     out.putdata(data)
     return out
+
+
+def fill_transparent_rgb(im: Image.Image) -> Image.Image:
+    """Extend the nearest opaque colour through transparent pixels.
+
+    Geometry correction maps an old pose's texture into a new silhouette.
+    Without this colour extension, newly positioned arms, legs, and jaws can
+    land on transparent holes from the old pose.  A deterministic four-way
+    flood gives every pixel a nearby source colour while leaving alpha alone.
+    """
+    im = im.convert("RGBA")
+    width, height = im.size
+    rgba = list(_rgba_pixels(im))
+    owner = [-1] * (width * height)
+    todo: deque[int] = deque()
+    for index, (_, _, _, alpha) in enumerate(rgba):
+        if alpha:
+            owner[index] = index
+            todo.append(index)
+    if not todo:
+        raise RuntimeError("cannot extend colour from an empty image")
+
+    while todo:
+        index = todo.popleft()
+        x, y = index % width, index // width
+        for neighbour in (
+            index - 1 if x else -1,
+            index + 1 if x + 1 < width else -1,
+            index - width if y else -1,
+            index + width if y + 1 < height else -1,
+        ):
+            if neighbour >= 0 and owner[neighbour] < 0:
+                owner[neighbour] = owner[index]
+                todo.append(neighbour)
+
+    filled = Image.new("RGBA", im.size)
+    filled.putdata(
+        [(*rgba[source][:3], rgba[index][3]) for index, source in enumerate(owner)]
+    )
+    return filled
+
+
+def geometry_correct_fullcolor(
+    sheet_frame: Image.Image, pack: str, name: str
+) -> Image.Image:
+    """Re-pose a full-colour sheet frame through the shipped MD stencil.
+
+    The stencil is enlarged with hard 4x coverage so reducing with a BOX
+    filter reconstructs the exact MD silhouette.  A small inward-only blur
+    softens PC-scale edges without adding pixels outside that silhouette.
+    MD colours act as a semantic guide (skin stays skin, trousers stay green),
+    while value, saturation variation, and a small colour contribution come
+    from the high-resolution sheet texture.
+    """
+    if (pack, name) not in CORRECTED_GEOMETRY:
+        return sheet_frame
+
+    md_path = ROOT / "remaster" / pack / f"{name}.png"
+    if not md_path.exists():
+        raise RuntimeError(f"missing geometry stencil: {md_path}")
+    md = Image.open(md_path).convert("RGBA")
+    expected_size = (md.width * SCALE, md.height * SCALE)
+    if sheet_frame.size != expected_size:
+        raise RuntimeError(
+            f"{pack}/{name}: PC canvas {sheet_frame.size}, expected {expected_size}"
+        )
+
+    md_bbox = md.getchannel("A").getbbox()
+    source_bbox = sheet_frame.getchannel("A").getbbox()
+    if not md_bbox or not source_bbox:
+        raise RuntimeError(f"{pack}/{name}: empty source or stencil")
+
+    x0, y0, x1, y1 = md_bbox
+    target_size = ((x1 - x0) * SCALE, (y1 - y0) * SCALE)
+    texture = sheet_frame.crop(source_bbox).resize(
+        target_size, Image.Resampling.LANCZOS
+    )
+    texture = fill_transparent_rgb(texture)
+
+    # The guide is colour-filled before enlargement to avoid dark fringes at
+    # transparent MD pixels.  Nearest enlargement keeps each semantic colour
+    # attached to the corrected limb/jaw that owns it.
+    guide = fill_transparent_rgb(md).resize(expected_size, Image.Resampling.NEAREST)
+    texture_canvas = Image.new("RGBA", expected_size, (0, 0, 0, 0))
+    texture_canvas.paste(texture, (x0 * SCALE, y0 * SCALE))
+    texture_canvas = fill_transparent_rgb(texture_canvas)
+
+    hard_alpha = md.getchannel("A").point(lambda value: 255 if value else 0)
+    hard_alpha = hard_alpha.resize(expected_size, Image.Resampling.NEAREST)
+    soft_alpha = hard_alpha.filter(ImageFilter.GaussianBlur(radius=0.65))
+    # Multiplication clamps the blur to the exact enlarged stencil: smoothing
+    # happens only inward and cannot grow the geometry by a pixel.
+    soft_alpha = ImageChops.multiply(soft_alpha, hard_alpha)
+
+    guide_pixels = list(_rgba_pixels(guide))
+    texture_pixels = list(_rgba_pixels(texture_canvas))
+    alpha_pixels = list(soft_alpha.tobytes())
+    output = []
+    for guide_px, texture_px, alpha in zip(
+        guide_pixels, texture_pixels, alpha_pixels
+    ):
+        gr, gg, gb, _ = guide_px
+        sr, sg, sb, _ = texture_px
+        gh, gs, gv = colorsys.rgb_to_hsv(gr / 255, gg / 255, gb / 255)
+        _, ss, sv = colorsys.rgb_to_hsv(sr / 255, sg / 255, sb / 255)
+
+        # Preserve the MD part colour, but let the source texture drive light
+        # and shade at PC resolution.  The small raw-colour blend prevents the
+        # result from collapsing back to the 15-colour console palette.
+        saturation = min(1.0, gs * 0.72 + ss * 0.28)
+        value = min(1.0, gv * (0.55 + 0.90 * sv))
+        rr, rg, rb = colorsys.hsv_to_rgb(gh, saturation, value)
+        output.append(
+            (
+                round((rr * 0.86 + sr / 255 * 0.14) * 255),
+                round((rg * 0.86 + sg / 255 * 0.14) * 255),
+                round((rb * 0.86 + sb / 255 * 0.14) * 255),
+                alpha,
+            )
+        )
+
+    corrected = Image.new("RGBA", expected_size)
+    corrected.putdata(output)
+    return sanitize_alpha(corrected)
 
 
 def bg_tile_fullcolor(
@@ -236,6 +387,7 @@ def build_harry() -> list[dict]:
     for i, name in enumerate(HARRY_NAMES):
         cell = chroma_cell(sheet, 7, 3, i)
         canvas, cx, cy = fit_sprite_fullcolor(cell, (tw, th), (mw, mh))
+        canvas = geometry_correct_fullcolor(canvas, "harry", name)
         frames.append(
             {
                 "name": name,
@@ -266,6 +418,7 @@ def build_objects() -> list[dict]:
             cell = chroma_cell(sheet, 5, 3, i)
             max_c = (tw, th)
         canvas, cx, cy = fit_sprite_fullcolor(cell, (tw, th), max_c)
+        canvas = geometry_correct_fullcolor(canvas, "objects", name)
         if name == "oil":
             # Horizontally repeatable hazard — match opposite X edges.
             canvas = force_seam(canvas, "x")
@@ -292,6 +445,7 @@ def build_props() -> list[dict]:
         tw, th = md_w * SCALE, md_h * SCALE
         cell = chroma_cell(sheet, 3, 2, i)
         canvas, cx, cy = fit_sprite_fullcolor(cell, (tw, th), (tw, th))
+        canvas = geometry_correct_fullcolor(canvas, "props", name)
         if name == "wall":
             canvas = force_seam(canvas, "y")
             canvas = sanitize_alpha(canvas)
@@ -448,6 +602,7 @@ def build_bg() -> list[dict]:
     ladder_canvas, lcx, lcy = fit_sprite_fullcolor(
         ladder_src, (16 * SCALE, 16 * SCALE), (12 * SCALE, 16 * SCALE)
     )
+    ladder_canvas = geometry_correct_fullcolor(ladder_canvas, "bgskin", "ladder")
     ladder_canvas = force_seam(ladder_canvas, "y")
     ladder_canvas = sanitize_alpha(ladder_canvas)
     specs.append(("ladder", ladder_canvas, (16, 16)))

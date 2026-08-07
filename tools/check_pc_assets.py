@@ -4,6 +4,8 @@
 Checks:
   - every expected name is present exactly once
   - every frame is exactly 4x its Mega Drive counterpart (w/h and md_w/md_h)
+  - every 4x-reduced content bounding box agrees with Mega Drive within 1 px
+  - the reduced run cycle preserves the corrected Mega Drive foot cadence
   - no frame is empty (has at least one non-zero alpha pixel)
   - alpha channel is preserved (atlas is RGBA; sprites have transparency)
   - anchors reproduce Mega Drive anchoring when divided by 4
@@ -21,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "assets" / "pc"
 REF = ROOT / "remaster" / "reference"
 SCALE = 4
+EXPECTED_RUN_FOOT_SPREAD = [17, 12, 7, 9, 14, 9, 5, 13]
 
 # Expected frames — same names as Mega Drive pack files (no extension).
 HARRY = [
@@ -121,9 +124,17 @@ def load_md_sprite(pack: str, name: str) -> Image.Image | None:
     return None
 
 
-def content_offset(im: Image.Image) -> tuple[int, int, int, int] | None:
+def content_offset(
+    im: Image.Image, alpha_threshold: int = 1
+) -> tuple[int, int, int, int] | None:
     """Return (x0, y0, w, h) of non-transparent content, or None if empty."""
-    bbox = im.getchannel("A").getbbox()
+    alpha = im.getchannel("A")
+    if alpha_threshold > 1:
+        alpha = alpha.point(
+            lambda value: 255 if value >= alpha_threshold else 0,
+            mode="L",
+        )
+    bbox = alpha.getbbox()
     if not bbox:
         return None
     x0, y0, x1, y1 = bbox
@@ -145,9 +156,48 @@ def edges_match(im: Image.Image, axis: str) -> bool:
     raise ValueError(axis)
 
 
+def largest_opaque_component(im: Image.Image) -> set[tuple[int, int]]:
+    """Return the largest 8-connected group of non-transparent pixels."""
+    alpha = im.getchannel("A").point(
+        lambda value: 255 if value >= 128 else 0,
+        mode="L",
+    )
+    remaining = {
+        (x, y)
+        for y in range(im.height)
+        for x in range(im.width)
+        if alpha.getpixel((x, y))
+    }
+    groups: list[set[tuple[int, int]]] = []
+    while remaining:
+        seed = remaining.pop()
+        group = {seed}
+        todo = [seed]
+        while todo:
+            x, y = todo.pop()
+            for yy in range(max(0, y - 1), min(im.height, y + 2)):
+                for xx in range(max(0, x - 1), min(im.width, x + 2)):
+                    point = (xx, yy)
+                    if point in remaining:
+                        remaining.remove(point)
+                        group.add(point)
+                        todo.append(point)
+        groups.append(group)
+    return max(groups, key=len, default=set())
+
+
+def run_foot_spread(im: Image.Image) -> int:
+    """Measure the x footprint over the bottom four MD-space rows."""
+    main = largest_opaque_component(im)
+    feet = [x for x, y in main if 28 <= y <= 31]
+    return max(feet) - min(feet) + 1 if feet else 0
+
+
 def main() -> int:
     errors: list[str] = []
     warnings: list[str] = []
+    geometry_checked = 0
+    run_spreads: dict[int, int] = {}
 
     atlas_path = OUT / "atlas.png"
     json_path = OUT / "atlas.json"
@@ -216,6 +266,7 @@ def main() -> int:
             errors.append(f"{name}: rect out of atlas bounds")
             continue
         tile = atlas.crop((x, y, x + w, y + h))
+        md_im = load_md_sprite(pack_for[name], name)
 
         # Non-empty.
         bbox = tile.getchannel("A").getbbox()
@@ -228,7 +279,10 @@ def main() -> int:
         raw = tile.tobytes()
         alphas = {raw[i + 3] for i in range(0, len(raw), 4)}
         if pack in ("harry", "objects", "props"):
-            if 0 not in alphas:
+            md_has_transparency = (
+                md_im is None or 0 in set(md_im.getchannel("A").tobytes())
+            )
+            if 0 not in alphas and md_has_transparency:
                 errors.append(f"{name}: no transparent pixels (alpha not preserved?)")
             if max(alphas) == 0:
                 errors.append(f"{name}: fully transparent")
@@ -249,9 +303,49 @@ def main() -> int:
                     f"{name}: anchor ({ax},{ay}) not divisible by {SCALE}"
                 )
 
+        # Hard geometry check against every committed Mega Drive counterpart.
+        # BOX is the literal 4x pixel-area reduction and avoids LANCZOS ringing
+        # inventing faint pixels outside the source silhouette.
+        if md_im is not None:
+            geometry_checked += 1
+            if md_im.size != (md_w, md_h):
+                errors.append(
+                    f"{name}: MD counterpart is {md_im.size}, expected {(md_w, md_h)}"
+                )
+            reduced = tile.resize(md_im.size, Image.Resampling.BOX)
+            md_off = content_offset(md_im, alpha_threshold=128)
+            pc_off = content_offset(reduced, alpha_threshold=128)
+            if md_off is None or pc_off is None:
+                errors.append(
+                    f"{name}: cannot compare geometry (MD={md_off}, PC/4={pc_off})"
+                )
+            else:
+                delta = tuple(abs(pc - md) for pc, md in zip(pc_off, md_off))
+                if any(component > 1 for component in delta):
+                    errors.append(
+                        f"{pack_for[name]}/{name}: PC/4 bbox {pc_off} vs "
+                        f"MD {md_off}, delta {delta} (limit 1 px)"
+                    )
+
+            if pack_for[name] == "harry" and name.startswith("run"):
+                frame = int(name[3:])
+                md_spread = run_foot_spread(md_im)
+                pc_spread = run_foot_spread(reduced)
+                expected_spread = EXPECTED_RUN_FOOT_SPREAD[frame]
+                if md_spread != expected_spread:
+                    errors.append(
+                        f"{name}: MD foot spread {md_spread}, "
+                        f"expected corrected value {expected_spread}"
+                    )
+                if abs(pc_spread - md_spread) > 2:
+                    errors.append(
+                        f"{name}: PC/4 foot spread {pc_spread} vs "
+                        f"MD {md_spread} (limit 2 px)"
+                    )
+                run_spreads[frame] = pc_spread
+
         # Cross-check feet-bottom anchoring against the MD sprite when available.
         # Content bottom row of the PC frame, divided by 4, should match MD.
-        md_im = load_md_sprite(pack_for[name], name)
         if md_im is not None and pack_for[name] in ("harry", "objects", "props"):
             md_off = content_offset(md_im)
             pc_off = content_offset(tile)
@@ -285,6 +379,10 @@ def main() -> int:
     # Report.
     print(f"atlas: {atlas.width}x{atlas.height}  frames: {len(frames)}")
     print(f"expected: {len(EXPECTED)}  present: {len(by_name)}")
+    print(f"geometry: {geometry_checked} Mega Drive counterparts checked")
+    if run_spreads:
+        cadence = [run_spreads.get(i, 0) for i in range(8)]
+        print(f"run foot spread: {cadence}")
     if warnings:
         print("warnings:")
         for w in warnings:

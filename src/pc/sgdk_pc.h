@@ -77,9 +77,14 @@ void VDP_setHorizontalScrollTile(VDPPlane plane, u16 tile, s16 *values,
 void PAL_setColors(u16 index, const u16 *pal, u16 count, TransferMethod tm);
 u16 JOY_readJoypad(u16 joy);
 void SYS_doVBlankProcess(void);
-void PSG_setTone(u8 channel, u16 value);
-void PSG_setEnvelope(u8 channel, u8 value);
-void PSG_setNoise(u8 type, u8 frequency);
+/* Thread-safe PSG entry points (lock around the psg_pc core; audio callback
+ * holds the same lock while rendering). Game code keeps calling PSG_set*. */
+void SGDK_PC_PSG_setTone(u8 channel, u16 value);
+void SGDK_PC_PSG_setEnvelope(u8 channel, u8 value);
+void SGDK_PC_PSG_setNoise(u8 type, u8 frequency);
+#define PSG_setTone(c, v)     SGDK_PC_PSG_setTone((c), (v))
+#define PSG_setEnvelope(c, v) SGDK_PC_PSG_setEnvelope((c), (v))
+#define PSG_setNoise(t, f)    SGDK_PC_PSG_setNoise((t), (f))
 
 u16 SGDK_PC_getVCounter(void);
 #define GET_VCOUNTER SGDK_PC_getVCounter()

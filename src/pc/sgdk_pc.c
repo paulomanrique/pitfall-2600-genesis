@@ -5,6 +5,19 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+
+/* psg_pc core (same symbols as the SGDK-named API). Undef the header macros
+ * so these declarations refer to the real implementations in psg_pc.c. */
+#undef PSG_setTone
+#undef PSG_setEnvelope
+#undef PSG_setNoise
+void PSG_setTone(u8 channel, u16 value);
+void PSG_setEnvelope(u8 channel, u8 value);
+void PSG_setNoise(u8 type, u8 frequency);
+void psg_pc_init(void);
+void psg_pc_render(s16 *buffer, int frames);
+void psg_pc_shutdown(void);
 
 #define SCREEN_W 320
 #define SCREEN_H 224
@@ -12,6 +25,10 @@
 #define PLANE_H 32
 #define TILE_COUNT 2048
 #define MAX_SPRITES 80
+
+/* SDL audio: mono s16 @ 44.1 kHz, ~23 ms buffer (1024 frames). */
+#define AUDIO_RATE        44100
+#define AUDIO_BUFFER_FRAMES 1024
 
 typedef struct {
     s16 x;
@@ -39,9 +56,23 @@ static int running = 1;
 static int frameLimit;
 static int frameNumber;
 static const char *screenshotPath;
+static const char *dumpWavPath;
+static int verifyAudio;
 static uint64_t nextFrame;
 static uint64_t perfFrequency;
 static uint64_t frameRemainder;
+
+/* game.c globals — used only by --verify-audio to cue real sound sequences */
+extern u8 soundIdx;
+extern u8 soundDelay;
+
+static SDL_AudioDeviceID audioDevice;
+static SDL_mutex *psgMutex;
+
+/* Optional WAV capture of the mixed stream (for offline verification). */
+static FILE *dumpWavFile;
+static u32 dumpWavFrames;
+static u32 dumpWavDataBytes;
 
 static u32 color_from_cram(u16 color)
 {
@@ -156,8 +187,147 @@ static void compose_frame(void)
     draw_sprites(1);
 }
 
+static void write_u16_le(FILE *f, u16 v)
+{
+    u8 b[2] = {(u8)(v & 0xffu), (u8)(v >> 8)};
+    fwrite(b, 1, 2, f);
+}
+
+static void write_u32_le(FILE *f, u32 v)
+{
+    u8 b[4] = {(u8)(v & 0xffu), (u8)((v >> 8) & 0xffu),
+               (u8)((v >> 16) & 0xffu), (u8)(v >> 24)};
+    fwrite(b, 1, 4, f);
+}
+
+static int open_dump_wav(const char *path)
+{
+    dumpWavFile = fopen(path, "wb");
+    if (!dumpWavFile) {
+        fprintf(stderr, "Could not open WAV dump '%s'\n", path);
+        return 0;
+    }
+    /* Placeholder header; sizes patched in close_dump_wav. */
+    fwrite("RIFF", 1, 4, dumpWavFile);
+    write_u32_le(dumpWavFile, 0);
+    fwrite("WAVE", 1, 4, dumpWavFile);
+    fwrite("fmt ", 1, 4, dumpWavFile);
+    write_u32_le(dumpWavFile, 16);                 /* PCM chunk size */
+    write_u16_le(dumpWavFile, 1);                  /* PCM */
+    write_u16_le(dumpWavFile, 1);                  /* mono */
+    write_u32_le(dumpWavFile, (u32)AUDIO_RATE);
+    write_u32_le(dumpWavFile, (u32)AUDIO_RATE * 2u); /* byte rate */
+    write_u16_le(dumpWavFile, 2);                  /* block align */
+    write_u16_le(dumpWavFile, 16);                 /* bits */
+    fwrite("data", 1, 4, dumpWavFile);
+    write_u32_le(dumpWavFile, 0);
+    dumpWavFrames = 0;
+    dumpWavDataBytes = 0;
+    return 1;
+}
+
+static void close_dump_wav(void)
+{
+    if (!dumpWavFile)
+        return;
+    u32 dataBytes = dumpWavDataBytes;
+    u32 riffSize = 36u + dataBytes;
+    fseek(dumpWavFile, 4, SEEK_SET);
+    write_u32_le(dumpWavFile, riffSize);
+    fseek(dumpWavFile, 40, SEEK_SET);
+    write_u32_le(dumpWavFile, dataBytes);
+    fclose(dumpWavFile);
+    dumpWavFile = NULL;
+    fprintf(stderr, "WAV dump: %u frames (%.2f s) -> %s\n",
+            (unsigned)dumpWavFrames,
+            (double)dumpWavFrames / (double)AUDIO_RATE,
+            dumpWavPath ? dumpWavPath : "(unknown)");
+}
+
+static void SDLCALL psg_audio_callback(void *userdata, Uint8 *stream, int len)
+{
+    int frames = len / (int)sizeof(s16);
+    (void)userdata;
+    if (frames <= 0) {
+        memset(stream, 0, (size_t)len);
+        return;
+    }
+    if (psgMutex)
+        SDL_LockMutex(psgMutex);
+    psg_pc_render((s16 *)stream, frames);
+    if (psgMutex)
+        SDL_UnlockMutex(psgMutex);
+
+    if (dumpWavFile) {
+        fwrite(stream, 1, (size_t)len, dumpWavFile);
+        dumpWavFrames += (u32)frames;
+        dumpWavDataBytes += (u32)len;
+    }
+}
+
+static int open_audio(void)
+{
+    SDL_AudioSpec want, have;
+
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
+        fprintf(stderr, "SDL audio subsystem failed: %s\n", SDL_GetError());
+        return 0;
+    }
+
+    psgMutex = SDL_CreateMutex();
+    if (!psgMutex) {
+        fprintf(stderr, "SDL_CreateMutex failed: %s\n", SDL_GetError());
+        return 0;
+    }
+
+    psg_pc_init();
+
+    SDL_zero(want);
+    want.freq = AUDIO_RATE;
+    want.format = AUDIO_S16SYS;
+    want.channels = 1;
+    want.samples = AUDIO_BUFFER_FRAMES;
+    want.callback = psg_audio_callback;
+    want.userdata = NULL;
+
+    audioDevice = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    if (!audioDevice) {
+        fprintf(stderr, "SDL_OpenAudioDevice failed: %s\n", SDL_GetError());
+        return 0;
+    }
+    if (have.freq != AUDIO_RATE || have.format != AUDIO_S16SYS ||
+        have.channels != 1) {
+        fprintf(stderr,
+                "SDL audio format mismatch (got %d Hz, fmt=%d, ch=%d)\n",
+                have.freq, (int)have.format, (int)have.channels);
+        SDL_CloseAudioDevice(audioDevice);
+        audioDevice = 0;
+        return 0;
+    }
+
+    SDL_PauseAudioDevice(audioDevice, 0);
+    return 1;
+}
+
+static void close_audio(void)
+{
+    if (audioDevice) {
+        SDL_PauseAudioDevice(audioDevice, 1);
+        SDL_CloseAudioDevice(audioDevice);
+        audioDevice = 0;
+    }
+    close_dump_wav();
+    psg_pc_shutdown();
+    if (psgMutex) {
+        SDL_DestroyMutex(psgMutex);
+        psgMutex = NULL;
+    }
+    SDL_QuitSubSystem(SDL_INIT_AUDIO);
+}
+
 static void shutdown_pc(void)
 {
+    close_audio();
     if (texture)
         SDL_DestroyTexture(texture);
     if (renderer)
@@ -217,8 +387,16 @@ int SGDK_PC_init(int argc, char **argv)
                 fprintf(stderr, "--frames must be at least 1\n");
                 return 0;
             }
+        } else if (strcmp(argv[i], "--dump-wav") == 0 && i + 1 < argc) {
+            dumpWavPath = argv[++i];
+        } else if (strcmp(argv[i], "--verify-audio") == 0) {
+            verifyAudio = 1;
+            if (frameLimit == 0)
+                frameLimit = 280;
         } else {
-            fprintf(stderr, "Usage: pitfall.exe [--scale 3|4] [--screenshot file.bmp] [--frames n]\n");
+            fprintf(stderr,
+                    "Usage: pitfall.exe [--scale 3|4] [--screenshot file.bmp] "
+                    "[--frames n] [--dump-wav file.wav] [--verify-audio]\n");
             return 0;
         }
     }
@@ -249,10 +427,42 @@ int SGDK_PC_init(int argc, char **argv)
         return 0;
     }
 
+    if (dumpWavPath && !open_dump_wav(dumpWavPath))
+        return 0;
+    if (!open_audio())
+        fprintf(stderr, "Continuing without audio.\n");
+
     perfFrequency = SDL_GetPerformanceFrequency();
     nextFrame = SDL_GetPerformanceCounter();
     atexit(shutdown_pc);
     return 1;
+}
+
+void SGDK_PC_PSG_setTone(u8 channel, u16 value)
+{
+    if (psgMutex)
+        SDL_LockMutex(psgMutex);
+    PSG_setTone(channel, value);
+    if (psgMutex)
+        SDL_UnlockMutex(psgMutex);
+}
+
+void SGDK_PC_PSG_setEnvelope(u8 channel, u8 value)
+{
+    if (psgMutex)
+        SDL_LockMutex(psgMutex);
+    PSG_setEnvelope(channel, value);
+    if (psgMutex)
+        SDL_UnlockMutex(psgMutex);
+}
+
+void SGDK_PC_PSG_setNoise(u8 type, u8 frequency)
+{
+    if (psgMutex)
+        SDL_LockMutex(psgMutex);
+    PSG_setNoise(type, frequency);
+    if (psgMutex)
+        SDL_UnlockMutex(psgMutex);
 }
 
 void VDP_setScreenWidth320(void)
@@ -368,6 +578,20 @@ void SYS_doVBlankProcess(void)
     SDL_RenderPresent(renderer);
 
     frameNumber++;
+    /* Cue the same soundIdx values the game uses; sound_frame() picks them
+     * up on the next frame and drives PSG_set* through the locked wrappers. */
+    if (verifyAudio) {
+        if (frameNumber == 10) {
+            soundIdx = 0x20; /* SOUND_JUMP */
+            soundDelay = 0;
+        } else if (frameNumber == 50) {
+            soundIdx = 0x25; /* SOUND_TREASURE */
+            soundDelay = 0;
+        } else if (frameNumber == 120) {
+            soundIdx = 0x31; /* SOUND_DEAD */
+            soundDelay = 0;
+        }
+    }
     if (frameLimit && frameNumber >= frameLimit) {
         int ok = !screenshotPath || save_screenshot(screenshotPath);
         exit(ok ? 0 : 1);

@@ -1,3 +1,4 @@
+#ifdef PC_BUILD
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <stdio.h>
@@ -20,3 +21,4 @@ int main(int argc, char **argv)
     }
     return sgdk_game_main(TRUE);
 }
+#endif

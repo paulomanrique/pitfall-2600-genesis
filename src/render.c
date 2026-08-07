@@ -14,6 +14,7 @@
  * bits (see the notes at each site).
  */
 #include "game.h"
+#include "anim.h"
 
 #define MDX(x)   ((s16)(x) * 2)
 /* VDP_setSpriteFull takes screen coordinates (adds 0x80 itself) */
@@ -388,37 +389,7 @@ void render_frame(void)
     {
         u16 visTile;
 #if HARRY_PNG
-        static u8 lastX, runHold, landTimer, wasAir;
-        static u8 climbAnim, lastClimb;
-        u8 vis;
-        u8 air = (jumpIndex != 0) ||
-                 (yPosHarry != JUNGLE_GROUND && yPosHarry != UNDER_GROUND &&
-                  climbPos == 0 && atLiana == 0);
-        if (xPosHarry != lastX) { lastX = xPosHarry; runHold = 6; }
-        else if (runHold) runHold--;
-        if (climbPos) {
-            /* advance one climb phase per actual movement step (works the
-             * same going up and down; holds the pose when idle) */
-            if (climbPos != lastClimb) {
-                climbAnim++;
-                lastClimb = climbPos;
-            }
-            vis = 17 + (climbAnim & 3);
-        }
-        else if (atLiana)      vis = lianaDirRight ? 15 : 16;
-        else if (patOfsHarry)  vis = 14;                  /* kneel */
-        else if (air) {
-            wasAir = 1;
-            vis = (jumpIndex && jumpIndex < 12) ? 10      /* rise */
-                : (jumpIndex && jumpIndex <= 20) ? 11     /* apex */
-                : 12;                                     /* fall */
-        } else {
-            if (wasAir) { wasAir = 0; landTimer = 6; }
-            if (landTimer) { landTimer--; vis = 13; }     /* land */
-            else if (runHold) vis = (frameCnt >> 1) & 7;  /* run cycle */
-            else vis = 8 + ((frameCnt >> 5) & 1);         /* idle */
-        }
-        visTile = harryVisTile[vis];
+        visTile = harryVisTile[anim_harry_frame()];
 #else
         visTile = harryFrameTile[patIdHarry];
 #endif

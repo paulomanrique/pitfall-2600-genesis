@@ -61,8 +61,13 @@ if (-not (Test-Path -LiteralPath $assets)) {
 }
 
 New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+$atlasExporter = Join-Path $repo "tools\export_pc_atlas.py"
+& python $atlasExporter (Join-Path $repo "assets\pc") $outDir
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
 $sources = @(
     Get-ChildItem (Join-Path $repo "src") -Filter "*.c" -File |
+        Where-Object { $_.Name -notin @("render.c", "hud.c") } |
         Select-Object -ExpandProperty FullName
     Get-ChildItem (Join-Path $repo "src\pc") -Filter "*.c" -File |
         Select-Object -ExpandProperty FullName
@@ -71,7 +76,7 @@ $sources = @(
 $exe = Join-Path $outDir "pitfall.exe"
 $args = @(
     "-std=c11", "-O2", "-DPC_BUILD",
-    "-I$repo\src", "-I$repo\src\pc", "-I$sdlInclude",
+    "-I$repo\src", "-I$repo\src\pc", "-I$outDir", "-I$sdlInclude",
     "-Wall", "-Wextra", "-Wno-unused-parameter",
     "-o", $exe
 ) + $sources + @("-L$sdlLibDir", "-lSDL2")

@@ -1,3 +1,4 @@
+#ifdef PC_BUILD
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 
@@ -19,8 +20,10 @@ void psg_pc_init(void);
 void psg_pc_render(s16 *buffer, int frames);
 void psg_pc_shutdown(void);
 
-#define SCREEN_W 320
-#define SCREEN_H 224
+#define MD_SCREEN_W 320
+#define MD_SCREEN_H 224
+#define PC_SCREEN_W 1280
+#define PC_SCREEN_H 896
 #define PLANE_W 64
 #define PLANE_H 32
 #define TILE_COUNT 2048
@@ -41,7 +44,10 @@ typedef struct {
 static SDL_Window *window;
 static SDL_Renderer *renderer;
 static SDL_Texture *texture;
-static u32 pixels[SCREEN_W * SCREEN_H];
+static u32 pixels[MD_SCREEN_W * MD_SCREEN_H];
+static const u32 *fullcolorPixels;
+static int textureW = MD_SCREEN_W;
+static int textureH = MD_SCREEN_H;
 
 static u32 vram[TILE_COUNT][8];
 static u16 cram[64];
@@ -53,6 +59,7 @@ static u16 spriteCount;
 static u8 backdropIndex;
 
 static int running = 1;
+static int mdMode;
 static int frameLimit;
 static int frameNumber;
 static const char *screenshotPath;
@@ -61,6 +68,7 @@ static int verifyAudio;
 static uint64_t nextFrame;
 static uint64_t perfFrequency;
 static uint64_t frameRemainder;
+static uint64_t statsStart;
 
 /* game.c globals — used only by --verify-audio to cue real sound sequences */
 extern u8 soundIdx;
@@ -97,9 +105,9 @@ static u8 tile_pixel(u16 attr, u8 x, u8 y)
 
 static void draw_plane(VDPPlane plane, int highPriority)
 {
-    for (int y = 0; y < SCREEN_H; y++) {
+    for (int y = 0; y < MD_SCREEN_H; y++) {
         int sourceXBase = -hscroll[plane][y >> 3];
-        for (int x = 0; x < SCREEN_W; x++) {
+        for (int x = 0; x < MD_SCREEN_W; x++) {
             int sourceX = (x + sourceXBase) & (PLANE_W * 8 - 1);
             u16 attr = planes[plane][y >> 3][sourceX >> 3];
             if (((attr & TILE_ATTR_PRIORITY_MASK) != 0) != highPriority)
@@ -107,7 +115,7 @@ static void draw_plane(VDPPlane plane, int highPriority)
             u8 color = tile_pixel(attr, (u8)(sourceX & 7), (u8)(y & 7));
             if (color != 0) {
                 u8 palette = (u8)((attr >> 13) & 3u);
-                pixels[y * SCREEN_W + x] = color_from_cram(cram[palette * 16u + color]);
+                pixels[y * MD_SCREEN_W + x] = color_from_cram(cram[palette * 16u + color]);
             }
         }
     }
@@ -148,8 +156,8 @@ static void draw_sprites(int highPriority)
         int height = heightCells * 8;
         int x0 = sprite->x < 0 ? 0 : sprite->x;
         int y0 = sprite->y < 0 ? 0 : sprite->y;
-        int x1 = sprite->x + width > SCREEN_W ? SCREEN_W : sprite->x + width;
-        int y1 = sprite->y + height > SCREEN_H ? SCREEN_H : sprite->y + height;
+        int x1 = sprite->x + width > MD_SCREEN_W ? MD_SCREEN_W : sprite->x + width;
+        int y1 = sprite->y + height > MD_SCREEN_H ? MD_SCREEN_H : sprite->y + height;
         u16 baseTile = sprite->attr & 0x07FFu;
         u8 palette = (u8)((sprite->attr >> 13) & 3u);
 
@@ -167,7 +175,7 @@ static void draw_sprites(int highPriority)
                 u8 color = (u8)((vram[tile][sy & 7] >>
                                  (28u - (u32)(sx & 7) * 4u)) & 0x0Fu);
                 if (color != 0)
-                    pixels[y * SCREEN_W + x] = color_from_cram(cram[palette * 16u + color]);
+                    pixels[y * MD_SCREEN_W + x] = color_from_cram(cram[palette * 16u + color]);
             }
         }
     }
@@ -176,7 +184,7 @@ static void draw_sprites(int highPriority)
 static void compose_frame(void)
 {
     u32 backdrop = color_from_cram(cram[backdropIndex & 63u]);
-    for (int i = 0; i < SCREEN_W * SCREEN_H; i++)
+    for (int i = 0; i < MD_SCREEN_W * MD_SCREEN_H; i++)
         pixels[i] = backdrop;
 
     draw_plane(BG_B, 0);
@@ -354,7 +362,8 @@ static void poll_events(void)
 static int save_screenshot(const char *path)
 {
     SDL_Surface *surface = SDL_CreateRGBSurfaceWithFormatFrom(
-        pixels, SCREEN_W, SCREEN_H, 32, SCREEN_W * (int)sizeof(u32),
+        (void *)(mdMode ? pixels : fullcolorPixels), textureW, textureH, 32,
+        textureW * (int)sizeof(u32),
         SDL_PIXELFORMAT_ARGB8888);
     if (!surface) {
         fprintf(stderr, "Could not create screenshot surface: %s\n", SDL_GetError());
@@ -373,7 +382,9 @@ int SGDK_PC_init(int argc, char **argv)
 {
     int scale = 4;
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
+        if (strcmp(argv[i], "--md") == 0) {
+            mdMode = 1;
+        } else if (strcmp(argv[i], "--scale") == 0 && i + 1 < argc) {
             scale = atoi(argv[++i]);
             if (scale != 3 && scale != 4) {
                 fprintf(stderr, "--scale must be 3 or 4\n");
@@ -395,7 +406,7 @@ int SGDK_PC_init(int argc, char **argv)
                 frameLimit = 280;
         } else {
             fprintf(stderr,
-                    "Usage: pitfall.exe [--scale 3|4] [--screenshot file.bmp] "
+                    "Usage: pitfall.exe [--md] [--scale 3|4] [--screenshot file.bmp] "
                     "[--frames n] [--dump-wav file.wav] [--verify-audio]\n");
             return 0;
         }
@@ -404,9 +415,12 @@ int SGDK_PC_init(int argc, char **argv)
         frameLimit = 2;
 
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
-    window = SDL_CreateWindow("Pitfall! - SGDK/SDL2",
+    textureW = mdMode ? MD_SCREEN_W : PC_SCREEN_W;
+    textureH = mdMode ? MD_SCREEN_H : PC_SCREEN_H;
+    window = SDL_CreateWindow(mdMode ? "Pitfall! - Mega Drive renderer"
+                                     : "Pitfall! - Full-colour PC renderer",
                               SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
-                              SCREEN_W * scale, SCREEN_H * scale,
+                              MD_SCREEN_W * scale, MD_SCREEN_H * scale,
                               SDL_WINDOW_SHOWN);
     if (!window) {
         fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
@@ -419,9 +433,9 @@ int SGDK_PC_init(int argc, char **argv)
         fprintf(stderr, "SDL_CreateRenderer failed: %s\n", SDL_GetError());
         return 0;
     }
-    SDL_RenderSetLogicalSize(renderer, SCREEN_W, SCREEN_H);
+    SDL_RenderSetLogicalSize(renderer, textureW, textureH);
     texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
-                                SDL_TEXTUREACCESS_STREAMING, SCREEN_W, SCREEN_H);
+                                SDL_TEXTUREACCESS_STREAMING, textureW, textureH);
     if (!texture) {
         fprintf(stderr, "SDL_CreateTexture failed: %s\n", SDL_GetError());
         return 0;
@@ -434,6 +448,7 @@ int SGDK_PC_init(int argc, char **argv)
 
     perfFrequency = SDL_GetPerformanceFrequency();
     nextFrame = SDL_GetPerformanceCounter();
+    statsStart = nextFrame;
     atexit(shutdown_pc);
     return 1;
 }
@@ -571,8 +586,14 @@ u16 JOY_readJoypad(u16 joy)
 
 void SYS_doVBlankProcess(void)
 {
-    compose_frame();
-    SDL_UpdateTexture(texture, NULL, pixels, SCREEN_W * (int)sizeof(u32));
+    if (mdMode)
+        compose_frame();
+    if (!mdMode && !fullcolorPixels) {
+        fprintf(stderr, "Full-colour renderer did not submit a frame.\n");
+        exit(1);
+    }
+    SDL_UpdateTexture(texture, NULL, mdMode ? pixels : fullcolorPixels,
+                      textureW * (int)sizeof(u32));
     SDL_RenderClear(renderer);
     SDL_RenderCopy(renderer, texture, NULL, NULL);
     SDL_RenderPresent(renderer);
@@ -594,6 +615,13 @@ void SYS_doVBlankProcess(void)
     }
     if (frameLimit && frameNumber >= frameLimit) {
         int ok = !screenshotPath || save_screenshot(screenshotPath);
+        uint64_t elapsed = SDL_GetPerformanceCounter() - statsStart;
+        double seconds = perfFrequency ? (double)elapsed / (double)perfFrequency : 0.0;
+        double fps = (seconds > 0.0 && frameNumber > 1)
+                   ? (double)(frameNumber - 1) / seconds : 0.0;
+        fprintf(stderr, "Renderer: %s, %dx%d; %d frames in %.3f s (%.2f fps)\n",
+                mdMode ? "md" : "pc", textureW, textureH,
+                frameNumber, seconds, fps);
         exit(ok ? 0 : 1);
     }
 
@@ -620,6 +648,21 @@ void SYS_doVBlankProcess(void)
     }
 }
 
+int SGDK_PC_is_md(void)
+{
+    return mdMode;
+}
+
+void SGDK_PC_set_fullcolor_frame(const u32 *frame, u16 width, u16 height)
+{
+    if (width != PC_SCREEN_W || height != PC_SCREEN_H) {
+        fprintf(stderr, "Bad full-colour frame size: %ux%u\n",
+                (unsigned)width, (unsigned)height);
+        exit(1);
+    }
+    fullcolorPixels = frame;
+}
+
 u16 SGDK_PC_getVCounter(void)
 {
     if (!perfFrequency)
@@ -627,3 +670,4 @@ u16 SGDK_PC_getVCounter(void)
     uint64_t elapsed = SDL_GetPerformanceCounter() - (nextFrame - perfFrequency / 60u);
     return (u16)((elapsed * 262u * 60u / perfFrequency) % 262u);
 }
+#endif

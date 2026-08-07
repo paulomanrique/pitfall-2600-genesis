@@ -90,6 +90,8 @@ u16 SGDK_PC_getVCounter(void);
 #define GET_VCOUNTER SGDK_PC_getVCounter()
 
 int SGDK_PC_init(int argc, char **argv);
+int SGDK_PC_is_md(void);
+void SGDK_PC_set_fullcolor_frame(const u32 *pixels, u16 width, u16 height);
 
 #ifdef PC_BUILD
 #define main sgdk_game_main

@@ -1,3 +1,4 @@
+#ifdef PC_BUILD
 /* Software SN76489: 3 square tone generators + 1 noise, mono 16-bit @ 44.1 kHz.
  *
  * Timing model matches the chip: tone/noise counters decrement once every
@@ -187,3 +188,4 @@ void psg_pc_render(s16 *buffer, int frames)
         buffer[f] = (s16)mix;
     }
 }
+#endif

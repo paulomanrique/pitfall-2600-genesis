@@ -93,7 +93,13 @@ $args = @(
     "-I$repo\src", "-I$repo\src\pc", "-I$outDir", "-I$sdlInclude",
     "-Wall", "-Wextra", "-Wno-unused-parameter",
     "-o", $exe
-) + $defineArgs + $sources + @("-L$sdlLibDir", "-lSDL2")
+) + $defineArgs + $sources + @(
+    "-L$sdlLibDir", "-lSDL2",
+    # GUI subsystem: double-clicking opens only the game, no console window.
+    # mainCRTStartup keeps plain main() as the entry point; main_pc.c
+    # re-attaches to the parent console when run with arguments.
+    "-Xlinker", "/SUBSYSTEM:WINDOWS", "-Xlinker", "/ENTRY:mainCRTStartup"
+)
 
 Write-Host "SDL2: $($sdlRoots | Where-Object { $sdlInclude.StartsWith($_) } | Select-Object -First 1)"
 & $clang.Source @args

@@ -52,9 +52,33 @@ the matching `SDL2.dll` beside it.
 Keyboard controls:
 
 - Arrow keys: move/climb
-- Z, X, C: Mega Drive A, B, C
+- Z, X, C: Mega Drive A, B, C (any of these jumps)
 - Enter: Start/reset
 - Escape or closing the window: quit
+
+Gamepad (SDL2 GameController / XInput on Windows; Xbox, DualShock/DualSense,
+and other pads with a mapping):
+
+- D-pad **or** left analog stick: move/climb (digital; stick dead zone ≈ 8000
+  of 32767 so a resting stick does not creep)
+- Jump on any face button (A/B/X/Y), shoulder (LB/RB), trigger past half
+  travel (LT/RT), or stick click (L3/R3)
+- Start or Back/Select: Start/reset
+- Guide button is ignored
+
+Keyboard and gamepad are OR-ed: either can drive the game. Hot-plug is
+supported — a pad connected while the game is running starts working; unplug
+does not crash or leave a direction stuck. If several pads are connected, the
+first one that opened wins.
+
+For a terminal-only input check (no need to watch the window), pass
+`--input-debug`; the decoded button state is printed to stderr about once per
+second:
+
+```powershell
+$env:SDL_VIDEODRIVER = "dummy"
+.\out\pitfall.exe --frames 180 --input-debug
+```
 
 The default window is 4x the native 320x224 output with nearest-neighbour
 scaling. Pass `--scale 3` to use a 960x672 window.

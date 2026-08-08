@@ -65,10 +65,22 @@ static int frameNumber;
 static const char *screenshotPath;
 static const char *dumpWavPath;
 static int verifyAudio;
+static int inputDebug;
 static uint64_t nextFrame;
 static uint64_t perfFrequency;
 static uint64_t frameRemainder;
 static uint64_t statsStart;
+static uint64_t lastInputDebugTick;
+
+/* First-opened SDL GameController; additional pads are ignored. */
+static SDL_GameController *gameController;
+static SDL_JoystickID gameControllerInstance = -1;
+
+/* Digital threshold for left stick (full 32767 range). Resting sticks sit
+ * well under this; anything past it is treated as fully pressed. */
+#define STICK_DEADZONE 8000
+/* Triggers are analog axes; half travel (~16384) counts as a button. */
+#define TRIGGER_THRESHOLD 16384
 
 /* game.c globals — used only by --verify-audio to cue real sound sequences */
 extern u8 soundIdx;
@@ -333,8 +345,50 @@ static void close_audio(void)
     SDL_QuitSubSystem(SDL_INIT_AUDIO);
 }
 
+static void close_game_controller(void)
+{
+    if (gameController) {
+        SDL_GameControllerClose(gameController);
+        gameController = NULL;
+    }
+    gameControllerInstance = -1;
+}
+
+static int open_game_controller_index(int deviceIndex)
+{
+    if (gameController)
+        return 0; /* first opened pad wins */
+    if (!SDL_IsGameController(deviceIndex))
+        return 0;
+    SDL_GameController *pad = SDL_GameControllerOpen(deviceIndex);
+    if (!pad) {
+        fprintf(stderr, "SDL_GameControllerOpen(%d) failed: %s\n",
+                deviceIndex, SDL_GetError());
+        return 0;
+    }
+    SDL_Joystick *js = SDL_GameControllerGetJoystick(pad);
+    if (!js) {
+        SDL_GameControllerClose(pad);
+        return 0;
+    }
+    gameController = pad;
+    gameControllerInstance = SDL_JoystickInstanceID(js);
+    return 1;
+}
+
+static void open_first_game_controller(void)
+{
+    int n = SDL_NumJoysticks();
+    for (int i = 0; i < n; i++) {
+        if (open_game_controller_index(i))
+            return;
+    }
+}
+
 static void shutdown_pc(void)
 {
+    close_game_controller();
+    SDL_QuitSubSystem(SDL_INIT_GAMECONTROLLER);
     close_audio();
     if (texture)
         SDL_DestroyTexture(texture);
@@ -356,7 +410,77 @@ static void poll_events(void)
             running = 0;
         else if (event.type == SDL_KEYDOWN && event.key.keysym.scancode == SDL_SCANCODE_ESCAPE)
             running = 0;
+        else if (event.type == SDL_CONTROLLERDEVICEADDED)
+            open_game_controller_index(event.cdevice.which);
+        else if (event.type == SDL_CONTROLLERDEVICEREMOVED) {
+            if (event.cdevice.which == gameControllerInstance)
+                close_game_controller();
+        }
     }
+}
+
+/* Map the active gamepad into SGDK button bits. Returns 0 when no pad is open.
+ * D-pad and left stick both contribute movement; any face/shoulder/trigger/
+ * stick-click is jump (BUTTON_A — game treats A|B|C as fire). Start/Back → START. */
+static u16 read_game_controller(void)
+{
+    if (!gameController)
+        return 0;
+
+    u16 state = 0;
+
+    if (SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_DPAD_UP))
+        state |= BUTTON_UP;
+    if (SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_DPAD_DOWN))
+        state |= BUTTON_DOWN;
+    if (SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_DPAD_LEFT))
+        state |= BUTTON_LEFT;
+    if (SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_DPAD_RIGHT))
+        state |= BUTTON_RIGHT;
+
+    {
+        Sint16 ax = SDL_GameControllerGetAxis(gameController, SDL_CONTROLLER_AXIS_LEFTX);
+        Sint16 ay = SDL_GameControllerGetAxis(gameController, SDL_CONTROLLER_AXIS_LEFTY);
+        if (ay < -STICK_DEADZONE) state |= BUTTON_UP;
+        if (ay >  STICK_DEADZONE) state |= BUTTON_DOWN;
+        if (ax < -STICK_DEADZONE) state |= BUTTON_LEFT;
+        if (ax >  STICK_DEADZONE) state |= BUTTON_RIGHT;
+    }
+
+    /* Jump: face, shoulders, stick clicks, triggers past half travel. */
+    if (SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_A)
+     || SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_B)
+     || SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_X)
+     || SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_Y)
+     || SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_LEFTSHOULDER)
+     || SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)
+     || SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_LEFTSTICK)
+     || SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_RIGHTSTICK)
+     || SDL_GameControllerGetAxis(gameController, SDL_CONTROLLER_AXIS_TRIGGERLEFT)
+            > TRIGGER_THRESHOLD
+     || SDL_GameControllerGetAxis(gameController, SDL_CONTROLLER_AXIS_TRIGGERRIGHT)
+            > TRIGGER_THRESHOLD)
+        state |= BUTTON_A;
+
+    if (SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_START)
+     || SDL_GameControllerGetButton(gameController, SDL_CONTROLLER_BUTTON_BACK))
+        state |= BUTTON_START;
+
+    return state;
+}
+
+static void print_input_debug(u16 state)
+{
+    fprintf(stderr,
+            "[input] pad=%s  U=%d D=%d L=%d R=%d  jump=%d start=%d  raw=0x%04X\n",
+            gameController ? "yes" : "no",
+            (state & BUTTON_UP)    ? 1 : 0,
+            (state & BUTTON_DOWN)  ? 1 : 0,
+            (state & BUTTON_LEFT)  ? 1 : 0,
+            (state & BUTTON_RIGHT) ? 1 : 0,
+            (state & (BUTTON_A | BUTTON_B | BUTTON_C)) ? 1 : 0,
+            (state & BUTTON_START) ? 1 : 0,
+            (unsigned)state);
 }
 
 static int save_screenshot(const char *path)
@@ -404,15 +528,27 @@ int SGDK_PC_init(int argc, char **argv)
             verifyAudio = 1;
             if (frameLimit == 0)
                 frameLimit = 280;
+        } else if (strcmp(argv[i], "--input-debug") == 0) {
+            inputDebug = 1;
         } else {
             fprintf(stderr,
                     "Usage: pitfall.exe [--md] [--scale 3|4] [--screenshot file.bmp] "
-                    "[--frames n] [--dump-wav file.wav] [--verify-audio]\n");
+                    "[--frames n] [--dump-wav file.wav] [--verify-audio] "
+                    "[--input-debug]\n");
             return 0;
         }
     }
     if (screenshotPath && frameLimit == 0)
         frameLimit = 2;
+
+    /* GameController sits on the joystick subsystem and uses SDL's built-in
+     * mapping DB (XInput on Windows, DualShock/DualSense, generic pads). */
+    if (SDL_InitSubSystem(SDL_INIT_GAMECONTROLLER) != 0) {
+        fprintf(stderr, "SDL gamecontroller subsystem failed: %s\n", SDL_GetError());
+        /* Non-fatal: keyboard still works. */
+    } else {
+        open_first_game_controller();
+    }
 
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");
     textureW = mdMode ? MD_SCREEN_W : PC_SCREEN_W;
@@ -449,6 +585,7 @@ int SGDK_PC_init(int argc, char **argv)
     perfFrequency = SDL_GetPerformanceFrequency();
     nextFrame = SDL_GetPerformanceCounter();
     statsStart = nextFrame;
+    lastInputDebugTick = nextFrame;
     atexit(shutdown_pc);
     return 1;
 }
@@ -581,6 +718,17 @@ u16 JOY_readJoypad(u16 joy)
     if (keys[SDL_SCANCODE_X])      state |= BUTTON_B;
     if (keys[SDL_SCANCODE_C])      state |= BUTTON_C;
     if (keys[SDL_SCANCODE_RETURN]) state |= BUTTON_START;
+
+    /* Gamepad bits OR with keyboard so either input path can drive Harry. */
+    state |= read_game_controller();
+
+    if (inputDebug && perfFrequency) {
+        uint64_t now = SDL_GetPerformanceCounter();
+        if (now - lastInputDebugTick >= perfFrequency) {
+            print_input_debug(state);
+            lastInputDebugTick = now;
+        }
+    }
     return state;
 }
 

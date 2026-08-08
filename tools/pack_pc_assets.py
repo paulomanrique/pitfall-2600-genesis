@@ -54,6 +54,37 @@ CORRECTED_GEOMETRY = {
     ('bgskin', 'ladder'),
 }
 
+# These poses moved far enough that projecting the obsolete sheet texture into
+# the corrected stencil leaves recognisable fragments of the old body.  They
+# are painted from the MD pose itself, using colour/sub-pixel statistics from
+# the known-good PC Harry frames.  No pixel from the obsolete pose is sampled.
+REAUTHORED_HARRY = {
+    "stand0",
+    "stand1",
+    "run2",
+    "run4",
+    "jump_rise",
+    "jump_apex",
+    "jump_fall",
+    "land",
+}
+
+HARRY_STYLE_REFERENCES = {
+    "run0",
+    "run1",
+    "run3",
+    "run5",
+    "run6",
+    "run7",
+    "kneel",
+    "climb0",
+    "climb1",
+    "climb2",
+    "climb3",
+    "swing0",
+    "swing1",
+}
+
 # ---------------------------------------------------------------------------
 # Pure helpers mirrored from build_remaster_assets.py (do NOT import that
 # module — it rebuilds Mega Drive packs as a side effect of import).
@@ -259,6 +290,139 @@ def geometry_correct_fullcolor(
     corrected = Image.new("RGBA", expected_size)
     corrected.putdata(output)
     return sanitize_alpha(corrected)
+
+
+def _median_rgb(samples: list[tuple[int, int, int]]) -> tuple[int, int, int]:
+    """Channel median used to remove pose-specific marks from style samples."""
+    middle = len(samples) // 2
+    return tuple(sorted(pixel[channel] for pixel in samples)[middle] for channel in range(3))
+
+
+def author_harry_fullcolor(
+    md: Image.Image,
+    style_frames: list[tuple[Image.Image, Image.Image]],
+    name: str,
+) -> Image.Image:
+    """Paint one corrected Harry pose without reusing the obsolete pose.
+
+    The 24x32 MD art owns anatomy, part boundaries, proportions, and shading
+    placement.  Known-good 96x128 frames contribute only robust colour and
+    sub-pixel brush statistics, grouped by the exact MD palette colour.  This
+    retains the PC atlas' full-colour language while making it impossible for
+    an arm, leg, or torso from a different pose to survive in the new frame.
+    """
+    md = md.convert("RGBA")
+    expected_size = (md.width * SCALE, md.height * SCALE)
+    by_colour: dict[tuple[int, int, int], list[tuple[int, int, int]]] = {}
+    by_subpixel: dict[
+        tuple[tuple[int, int, int], int, int], list[tuple[int, int, int]]
+    ] = {}
+
+    for guide, painted in style_frames:
+        guide = guide.convert("RGBA")
+        painted = painted.convert("RGBA")
+        if guide.size != md.size or painted.size != expected_size:
+            raise RuntimeError(f"{name}: incompatible Harry style reference")
+        guide_px = guide.load()
+        painted_px = painted.load()
+        for gy in range(guide.height):
+            for gx in range(guide.width):
+                colour = guide_px[gx, gy][:3]
+                if not guide_px[gx, gy][3]:
+                    continue
+                for sy in range(SCALE):
+                    for sx in range(SCALE):
+                        sample = painted_px[gx * SCALE + sx, gy * SCALE + sy]
+                        # Ignore the antialiased fringe; it describes the old
+                        # edge position, not the material being sampled.
+                        if sample[3] < 128:
+                            continue
+                        rgb = sample[:3]
+                        by_colour.setdefault(colour, []).append(rgb)
+                        by_subpixel.setdefault((colour, sx, sy), []).append(rgb)
+
+    palette = {colour: _median_rgb(samples) for colour, samples in by_colour.items()}
+    brush = {
+        key: _median_rgb(samples) for key, samples in by_subpixel.items()
+    }
+
+    # A softly rounded colour field joins the 4x blocks into the same painted
+    # surface language as the source sheet.  It affects RGB only; alpha is
+    # clamped separately to the authoritative MD stencil.
+    mapped_md = Image.new("RGBA", md.size, (0, 0, 0, 0))
+    mapped_px = mapped_md.load()
+    md_px = md.load()
+    for y in range(md.height):
+        for x in range(md.width):
+            r, g, b, a = md_px[x, y]
+            if a:
+                mapped_px[x, y] = palette.get((r, g, b), (r, g, b)) + (255,)
+    rounded = mapped_md.resize(expected_size, Image.Resampling.NEAREST).filter(
+        ImageFilter.GaussianBlur(radius=0.72)
+    )
+    rounded = fill_transparent_rgb(rounded)
+    rounded_px = rounded.load()
+
+    hard_alpha = md.getchannel("A").point(lambda value: 255 if value else 0)
+    hard_alpha = hard_alpha.resize(expected_size, Image.Resampling.NEAREST)
+    soft_alpha = ImageChops.multiply(
+        hard_alpha.filter(ImageFilter.GaussianBlur(radius=0.65)), hard_alpha
+    )
+    alpha_bytes = soft_alpha.tobytes()
+
+    output: list[tuple[int, int, int, int]] = []
+    name_seed = sum((index + 1) * ord(char) for index, char in enumerate(name))
+    for y in range(expected_size[1]):
+        gy, sy = divmod(y, SCALE)
+        for x in range(expected_size[0]):
+            gx, sx = divmod(x, SCALE)
+            alpha = alpha_bytes[y * expected_size[0] + x]
+            source = md_px[gx, gy]
+            if not source[3] or not alpha:
+                output.append((0, 0, 0, 0))
+                continue
+
+            colour = source[:3]
+            base = palette.get(colour, colour)
+            detailed = brush.get((colour, sx, sy), base)
+            smooth = rounded_px[x, y][:3]
+
+            # Preserve the learned brush mark while gently rounding console
+            # colour steps.  A tiny deterministic grain prevents broad shirt
+            # and trouser areas from becoming flat 4x colour slabs.
+            grain = ((x * 17 + y * 29 + name_seed) % 5) - 2
+            luminance = sum(base) / 3
+            edge_light = 0
+            if luminance > 28:
+                if sx == 0 and (gx == 0 or not md_px[gx - 1, gy][3]):
+                    edge_light += 3
+                if sy == 0 and (gy == 0 or not md_px[gx, gy - 1][3]):
+                    edge_light += 2
+                if sx == SCALE - 1 and (
+                    gx + 1 == md.width or not md_px[gx + 1, gy][3]
+                ):
+                    edge_light -= 5
+                if sy == SCALE - 1 and (
+                    gy + 1 == md.height or not md_px[gx, gy + 1][3]
+                ):
+                    edge_light -= 4
+            rgb = tuple(
+                max(
+                    0,
+                    min(
+                        255,
+                        round(detailed[channel] * 0.78 + smooth[channel] * 0.22)
+                        + grain
+                        + edge_light,
+                    ),
+                )
+                for channel in range(3)
+            )
+            output.append(rgb + (alpha,))
+
+    authored = Image.new("RGBA", expected_size)
+    authored.putdata(output)
+    return sanitize_alpha(authored)
 
 
 def bg_tile_fullcolor(
@@ -747,13 +911,25 @@ BG_NAMES = [
 
 def build_harry() -> list[dict]:
     sheet = Image.open(SRC / "harry-sheet-chroma.png").convert("RGBA")
-    frames = []
+    prepared = []
     tw, th = HARRY_MD[0] * SCALE, HARRY_MD[1] * SCALE
     mw, mh = HARRY_MAX[0] * SCALE, HARRY_MAX[1] * SCALE
     for i, name in enumerate(HARRY_NAMES):
         cell = chroma_cell(sheet, 7, 3, i)
         canvas, cx, cy = fit_sprite_fullcolor(cell, (tw, th), (mw, mh))
         canvas = geometry_correct_fullcolor(canvas, "harry", name)
+        md = Image.open(ROOT / "remaster" / "harry" / f"{name}.png").convert("RGBA")
+        prepared.append((name, md, canvas, cx, cy))
+
+    style_frames = [
+        (md, canvas)
+        for name, md, canvas, _, _ in prepared
+        if name in HARRY_STYLE_REFERENCES
+    ]
+    frames = []
+    for name, md, canvas, cx, cy in prepared:
+        if name in REAUTHORED_HARRY:
+            canvas = author_harry_fullcolor(md, style_frames, name)
         frames.append(
             {
                 "name": name,

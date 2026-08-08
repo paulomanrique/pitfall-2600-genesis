@@ -4,6 +4,8 @@
 Checks:
   - every expected name is present exactly once
   - every frame is exactly 4x its Mega Drive counterpart (w/h and md_w/md_h)
+  - every reduced PC alpha mask has >= 0.85 IoU with its MD counterpart
+  - no opaque reduced PC pixel lies more than 2 px outside the MD silhouette
   - every 4x-reduced content bounding box agrees with Mega Drive within 1 px
   - the reduced run cycle preserves the corrected Mega Drive foot cadence
   - no frame is empty (has at least one non-zero alpha pixel)
@@ -27,6 +29,13 @@ REF = ROOT / "remaster" / "reference"
 SCALE = 4
 MAX_MEAN_CHANNEL_DELTA = 40.0
 REQUIRED_PADDING = 2
+MIN_ALPHA_MASK_IOU = 0.85
+# BOX reduction turns a clean antialiased PC edge into partial coverage.  A
+# 72/255 cutoff ignores that fringe but still treats any substantial ghost
+# body as foreground.  "Opaque" for the distance guard uses the usual 128.
+ALPHA_MASK_THRESHOLD = 72
+OPAQUE_ALPHA_THRESHOLD = 128
+MAX_OUTSIDE_DISTANCE = 2.0
 EXPECTED_RUN_FOOT_SPREAD = [17, 12, 7, 9, 14, 9, 5, 13]
 
 # Expected frames — same names as Mega Drive pack files (no extension).
@@ -143,6 +152,41 @@ def content_offset(
         return None
     x0, y0, x1, y1 = bbox
     return x0, y0, x1 - x0, y1 - y0
+
+
+def alpha_mask(
+    im: Image.Image, threshold: int
+) -> set[tuple[int, int]]:
+    """Return coordinates whose alpha meets the requested coverage cutoff."""
+    alpha = im.convert("RGBA").getchannel("A").tobytes()
+    return {
+        (index % im.width, index // im.width)
+        for index, value in enumerate(alpha)
+        if value >= threshold
+    }
+
+
+def mask_iou(
+    actual: set[tuple[int, int]], expected: set[tuple[int, int]]
+) -> float:
+    """Intersection over union for two binary alpha masks."""
+    union = actual | expected
+    return len(actual & expected) / len(union) if union else 1.0
+
+
+def furthest_outside_distance(
+    actual: set[tuple[int, int]], expected: set[tuple[int, int]]
+) -> float:
+    """Euclidean distance of the furthest unexpected opaque pixel."""
+    outside = actual - expected
+    if not outside:
+        return 0.0
+    if not expected:
+        return float("inf")
+    return max(
+        min(((x - ex) ** 2 + (y - ey) ** 2) ** 0.5 for ex, ey in expected)
+        for x, y in outside
+    )
 
 
 def mean_colour(im: Image.Image) -> tuple[float, float, float]:
@@ -279,6 +323,9 @@ def main() -> int:
     colour_checked = 0
     seam_checked = 0
     padding_checked = 0
+    alpha_mask_checked = 0
+    minimum_alpha_iou = 1.0
+    maximum_outside_distance = 0.0
     run_spreads: dict[int, int] = {}
 
     atlas_path = OUT / "atlas.png"
@@ -401,6 +448,33 @@ def main() -> int:
                     f"{name}: MD counterpart is {md_im.size}, expected {(md_w, md_h)}"
                 )
             reduced = tile.resize(md_im.size, Image.Resampling.BOX)
+
+            # Compare the complete reduced silhouettes, not only their
+            # bounding boxes.  The IoU guard catches duplicate/ghost bodies;
+            # the distance guard rejects even a small detached opaque piece.
+            alpha_mask_checked += 1
+            pc_mask = alpha_mask(reduced, ALPHA_MASK_THRESHOLD)
+            md_mask = alpha_mask(md_im, 1)
+            iou = mask_iou(pc_mask, md_mask)
+            minimum_alpha_iou = min(minimum_alpha_iou, iou)
+            if iou < MIN_ALPHA_MASK_IOU:
+                errors.append(
+                    f"{pack_for[name]}/{name}: alpha-mask IoU {iou:.3f}, "
+                    f"minimum {MIN_ALPHA_MASK_IOU:.2f}"
+                )
+
+            pc_opaque = alpha_mask(reduced, OPAQUE_ALPHA_THRESHOLD)
+            outside_distance = furthest_outside_distance(pc_opaque, md_mask)
+            maximum_outside_distance = max(
+                maximum_outside_distance, outside_distance
+            )
+            if outside_distance > MAX_OUTSIDE_DISTANCE:
+                errors.append(
+                    f"{pack_for[name]}/{name}: opaque pixel "
+                    f"{outside_distance:.2f}px outside MD silhouette, "
+                    f"limit {MAX_OUTSIDE_DISTANCE:.0f}px"
+                )
+
             md_off = content_offset(md_im, alpha_threshold=128)
             pc_off = content_offset(reduced, alpha_threshold=128)
             if md_off is None or pc_off is None:
@@ -494,6 +568,11 @@ def main() -> int:
     print(f"atlas: {atlas.width}x{atlas.height}  frames: {len(frames)}")
     print(f"expected: {len(EXPECTED)}  present: {len(by_name)}")
     print(f"geometry: {geometry_checked} Mega Drive counterparts checked")
+    print(
+        f"alpha masks: {alpha_mask_checked} checked "
+        f"(min IoU {minimum_alpha_iou:.3f}, "
+        f"max outside {maximum_outside_distance:.2f}px)"
+    )
     print(
         f"colour: {colour_checked} Mega Drive means checked "
         f"({MAX_MEAN_CHANNEL_DELTA:.0f}/255 channel limit)"

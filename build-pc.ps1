@@ -1,5 +1,17 @@
 # build-pc.ps1 — builds the native Windows SDL2 version.
 # Usage:  .\build-pc.ps1
+#         .\build-pc.ps1 -Defines TESTROOM_SEED=0x20,INFINITE_LIVES=1
+#
+# -Defines passes extra -D flags. Debug switches worth knowing:
+#   TESTROOM_SEED=0x20  boot straight into the crocodile room
+#   TESTROOM_SEED=0x16  tar pit + campfire
+#   TESTROOM_SEED=0x1B  pond + rolling logs
+#   INFINITE_LIVES=1    deaths do not consume lives
+# They exist so a specific scene can be captured without pressing a key:
+#   $env:SDL_VIDEODRIVER="dummy"
+#   .\out\pitfall.exe --frames 400 --screenshot out\shot.bmp
+# renders with no window at all.
+param([string[]]$Defines = @())
 
 $ErrorActionPreference = "Stop"
 $repo = $PSScriptRoot
@@ -74,12 +86,14 @@ $sources = @(
     $assets
 )
 $exe = Join-Path $outDir "pitfall.exe"
+$defineArgs = @()
+foreach ($d in $Defines) { $defineArgs += "-D$d" }
 $args = @(
     "-std=c11", "-O2", "-DPC_BUILD",
     "-I$repo\src", "-I$repo\src\pc", "-I$outDir", "-I$sdlInclude",
     "-Wall", "-Wextra", "-Wno-unused-parameter",
     "-o", $exe
-) + $sources + @("-L$sdlLibDir", "-lSDL2")
+) + $defineArgs + $sources + @("-L$sdlLibDir", "-lSDL2")
 
 Write-Host "SDL2: $($sdlRoots | Where-Object { $sdlInclude.StartsWith($_) } | Select-Object -First 1)"
 & $clang.Source @args

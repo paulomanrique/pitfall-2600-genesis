@@ -15,11 +15,9 @@ import math
 import random
 import struct
 import zlib
-import colorsys
-from collections import deque
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 REF = ROOT / "remaster" / "reference"
@@ -29,70 +27,21 @@ OUT = ROOT / "assets" / "pc"
 SCALE = 4
 PAD = 2  # transparent guard pixels on every side of every atlas frame
 
-# These are the frames whose geometry was corrected after the full-colour
-# chroma sheets were rendered.  The committed Mega Drive frame supplies the
-# authoritative pose/silhouette; the sheet cut still supplies its colour and
-# high-frequency detail.  Keep this list deliberately narrow: the other 29
-# frames already agree with their Mega Drive counterparts.
-CORRECTED_GEOMETRY = {
-    *(('harry', f'run{i}') for i in range(8)),
-    ('harry', 'stand0'),
-    ('harry', 'stand1'),
-    ('harry', 'jump_rise'),
-    ('harry', 'jump_apex'),
-    ('harry', 'jump_fall'),
-    ('harry', 'land'),
-    ('harry', 'kneel'),
-    ('harry', 'climb2'),
-    ('objects', 'croc0'),
-    ('objects', 'croc1'),
-    ('objects', 'ring'),
-    ('objects', 'oil'),
-    ('props', 'fire0'),
-    ('props', 'fire3'),
-    ('props', 'wall'),
-    ('bgskin', 'ladder'),
-}
-
-# These poses moved far enough that projecting the obsolete sheet texture into
-# the corrected stencil leaves recognisable fragments of the old body.  They
-# are painted from the MD pose itself, using colour/sub-pixel statistics from
-# the known-good PC Harry frames.  No pixel from the obsolete pose is sampled.
-REAUTHORED_HARRY = {
-    "stand0",
-    "stand1",
-    "run2",
-    "run4",
-    "jump_rise",
-    "jump_apex",
-    "jump_fall",
-    "land",
-}
-
-HARRY_STYLE_REFERENCES = {
-    "run0",
-    "run1",
-    "run3",
-    "run5",
-    "run6",
-    "run7",
-    "kneel",
-    "climb0",
-    "climb1",
-    "climb2",
-    "climb3",
-    "swing0",
-    "swing1",
-}
-
 # ---------------------------------------------------------------------------
 # Pure helpers mirrored from build_remaster_assets.py (do NOT import that
 # module — it rebuilds Mega Drive packs as a side effect of import).
 # ---------------------------------------------------------------------------
 
 
-def chroma_cell(sheet: Image.Image, cols: int, rows: int, index: int) -> Image.Image:
-    """Cut a grid cell and drop the magenta chroma key (rr>180, b>150, g<100)."""
+def chroma_cell(
+    sheet: Image.Image,
+    cols: int,
+    rows: int,
+    index: int,
+    *,
+    keep_largest: bool = False,
+) -> Image.Image:
+    """Cut a grid cell and remove its magenta chroma background."""
     w, h = sheet.size
     c, r = index % cols, index // cols
     box = (
@@ -102,15 +51,54 @@ def chroma_cell(sheet: Image.Image, cols: int, rows: int, index: int) -> Image.I
         round((r + 1) * h / rows),
     )
     im = sheet.crop(box).convert("RGBA")
+    corner = max(1, min(8, im.width // 8, im.height // 8))
+    samples = []
+    for ox, oy in (
+        (0, 0),
+        (im.width - corner, 0),
+        (0, im.height - corner),
+        (im.width - corner, im.height - corner),
+    ):
+        for yy in range(oy, oy + corner):
+            for xx in range(ox, ox + corner):
+                samples.append(im.getpixel((xx, yy))[:3])
+    middle = len(samples) // 2
+    key = tuple(sorted(pixel[channel] for pixel in samples)[middle] for channel in range(3))
+
     px = im.load()
     for y in range(im.height):
         for x in range(im.width):
             rr, g, b, _ = px[x, y]
-            px[x, y] = (rr, g, b, 0 if rr > 180 and b > 150 and g < 100 else 255)
+            magenta = min(rr, b) >= 8 and g * 1.6 < min(rr, b)
+            if not magenta:
+                px[x, y] = (rr, g, b, 255)
+                continue
+
+            # Undo chroma compositing at antialiased sprite edges. This turns
+            # dark purple mixtures back into a translucent black/brown edge
+            # instead of leaving a magenta fringe around the sprite.
+            key_fraction = min(rr / max(1, key[0]), b / max(1, key[2]), 1.0)
+            if key_fraction >= 0.5:
+                px[x, y] = (0, 0, 0, 0)
+                continue
+            coverage = 1.0 - key_fraction
+            alpha = round(coverage * 255)
+            if alpha <= 2:
+                px[x, y] = (0, 0, 0, 0)
+                continue
+            rgb = tuple(
+                max(0, min(255, round((channel - key_fraction * key_channel) / coverage)))
+                for channel, key_channel in zip((rr, g, b), key)
+            )
+            px[x, y] = (*rgb, alpha)
+    if keep_largest:
+        im = keep_largest_alpha_component(im)
     bbox = im.getchannel("A").getbbox()
     if not bbox:
         raise RuntimeError(f"empty cell {index}")
-    return im.crop(bbox)
+    # Zero the RGB of keyed pixels before LANCZOS resizing. Pillow otherwise
+    # blends the hidden magenta RGB into the sprite's antialiased edge.
+    return sanitize_alpha(im.crop(bbox))
 
 
 def force_seam(im: Image.Image, axes: str) -> Image.Image:
@@ -148,6 +136,27 @@ def fit_sprite_fullcolor(
     return sanitize_alpha(canvas), x, y
 
 
+def fit_sprite_to_reference(
+    source: Image.Image,
+    size: tuple[int, int],
+    pack: str,
+    name: str,
+) -> tuple[Image.Image, int, int]:
+    """Fit source art to the visual bounds measured from the original atlas."""
+    x0, y0, x1, y1 = REFERENCE_BOUNDS[(pack, name)]
+    if not (0 <= x0 < x1 <= size[0] and 0 <= y0 < y1 <= size[1]):
+        raise RuntimeError(f"{pack}/{name}: invalid reference bounds")
+    visual_bbox = source.getchannel("A").point(
+        lambda value: 255 if value >= 128 else 0
+    ).getbbox()
+    if visual_bbox:
+        source = source.crop(visual_bbox)
+    fitted = source.resize((x1 - x0, y1 - y0), Image.Resampling.LANCZOS)
+    canvas = Image.new("RGBA", size, (0, 0, 0, 0))
+    canvas.alpha_composite(fitted, (x0, y0))
+    return sanitize_alpha(canvas), x0, y0
+
+
 def _rgba_pixels(im: Image.Image):
     """Yield (r,g,b,a) tuples without relying on deprecated Image.getdata()."""
     raw = im.tobytes()
@@ -168,261 +177,40 @@ def sanitize_alpha(im: Image.Image) -> Image.Image:
     return out
 
 
-def fill_transparent_rgb(im: Image.Image) -> Image.Image:
-    """Extend the nearest opaque colour through transparent pixels.
-
-    Geometry correction maps an old pose's texture into a new silhouette.
-    Without this colour extension, newly positioned arms, legs, and jaws can
-    land on transparent holes from the old pose.  A deterministic four-way
-    flood gives every pixel a nearby source colour while leaving alpha alone.
-    """
-    im = im.convert("RGBA")
-    width, height = im.size
-    rgba = list(_rgba_pixels(im))
-    owner = [-1] * (width * height)
-    todo: deque[int] = deque()
-    for index, (_, _, _, alpha) in enumerate(rgba):
-        if alpha:
-            owner[index] = index
-            todo.append(index)
-    if not todo:
-        raise RuntimeError("cannot extend colour from an empty image")
-
-    while todo:
-        index = todo.popleft()
-        x, y = index % width, index // width
-        for neighbour in (
-            index - 1 if x else -1,
-            index + 1 if x + 1 < width else -1,
-            index - width if y else -1,
-            index + width if y + 1 < height else -1,
-        ):
-            if neighbour >= 0 and owner[neighbour] < 0:
-                owner[neighbour] = owner[index]
-                todo.append(neighbour)
-
-    filled = Image.new("RGBA", im.size)
-    filled.putdata(
-        [(*rgba[source][:3], rgba[index][3]) for index, source in enumerate(owner)]
-    )
-    return filled
-
-
-def geometry_correct_fullcolor(
-    sheet_frame: Image.Image, pack: str, name: str
-) -> Image.Image:
-    """Re-pose a full-colour sheet frame through the shipped MD stencil.
-
-    The stencil is enlarged with hard 4x coverage so reducing with a BOX
-    filter reconstructs the exact MD silhouette.  A small inward-only blur
-    softens PC-scale edges without adding pixels outside that silhouette.
-    MD colours act as a semantic guide (skin stays skin, trousers stay green),
-    while value, saturation variation, and a small colour contribution come
-    from the high-resolution sheet texture.
-    """
-    if (pack, name) not in CORRECTED_GEOMETRY:
-        return sheet_frame
-
-    md_path = ROOT / "remaster" / pack / f"{name}.png"
-    if not md_path.exists():
-        raise RuntimeError(f"missing geometry stencil: {md_path}")
-    md = Image.open(md_path).convert("RGBA")
-    expected_size = (md.width * SCALE, md.height * SCALE)
-    if sheet_frame.size != expected_size:
-        raise RuntimeError(
-            f"{pack}/{name}: PC canvas {sheet_frame.size}, expected {expected_size}"
-        )
-
-    md_bbox = md.getchannel("A").getbbox()
-    source_bbox = sheet_frame.getchannel("A").getbbox()
-    if not md_bbox or not source_bbox:
-        raise RuntimeError(f"{pack}/{name}: empty source or stencil")
-
-    x0, y0, x1, y1 = md_bbox
-    target_size = ((x1 - x0) * SCALE, (y1 - y0) * SCALE)
-    texture = sheet_frame.crop(source_bbox).resize(
-        target_size, Image.Resampling.LANCZOS
-    )
-    texture = fill_transparent_rgb(texture)
-
-    # The guide is colour-filled before enlargement to avoid dark fringes at
-    # transparent MD pixels.  Nearest enlargement keeps each semantic colour
-    # attached to the corrected limb/jaw that owns it.
-    guide = fill_transparent_rgb(md).resize(expected_size, Image.Resampling.NEAREST)
-    texture_canvas = Image.new("RGBA", expected_size, (0, 0, 0, 0))
-    texture_canvas.paste(texture, (x0 * SCALE, y0 * SCALE))
-    texture_canvas = fill_transparent_rgb(texture_canvas)
-
-    hard_alpha = md.getchannel("A").point(lambda value: 255 if value else 0)
-    hard_alpha = hard_alpha.resize(expected_size, Image.Resampling.NEAREST)
-    soft_alpha = hard_alpha.filter(ImageFilter.GaussianBlur(radius=0.65))
-    # Multiplication clamps the blur to the exact enlarged stencil: smoothing
-    # happens only inward and cannot grow the geometry by a pixel.
-    soft_alpha = ImageChops.multiply(soft_alpha, hard_alpha)
-
-    guide_pixels = list(_rgba_pixels(guide))
-    texture_pixels = list(_rgba_pixels(texture_canvas))
-    alpha_pixels = list(soft_alpha.tobytes())
-    output = []
-    for guide_px, texture_px, alpha in zip(
-        guide_pixels, texture_pixels, alpha_pixels
-    ):
-        gr, gg, gb, _ = guide_px
-        sr, sg, sb, _ = texture_px
-        gh, gs, gv = colorsys.rgb_to_hsv(gr / 255, gg / 255, gb / 255)
-        _, ss, sv = colorsys.rgb_to_hsv(sr / 255, sg / 255, sb / 255)
-
-        # Preserve the MD part colour, but let the source texture drive light
-        # and shade at PC resolution.  The small raw-colour blend prevents the
-        # result from collapsing back to the 15-colour console palette.
-        saturation = min(1.0, gs * 0.72 + ss * 0.28)
-        value = min(1.0, gv * (0.55 + 0.90 * sv))
-        rr, rg, rb = colorsys.hsv_to_rgb(gh, saturation, value)
-        output.append(
-            (
-                round((rr * 0.86 + sr / 255 * 0.14) * 255),
-                round((rg * 0.86 + sg / 255 * 0.14) * 255),
-                round((rb * 0.86 + sb / 255 * 0.14) * 255),
-                alpha,
-            )
-        )
-
-    corrected = Image.new("RGBA", expected_size)
-    corrected.putdata(output)
-    return sanitize_alpha(corrected)
-
-
-def _median_rgb(samples: list[tuple[int, int, int]]) -> tuple[int, int, int]:
-    """Channel median used to remove pose-specific marks from style samples."""
-    middle = len(samples) // 2
-    return tuple(sorted(pixel[channel] for pixel in samples)[middle] for channel in range(3))
-
-
-def author_harry_fullcolor(
-    md: Image.Image,
-    style_frames: list[tuple[Image.Image, Image.Image]],
-    name: str,
-) -> Image.Image:
-    """Paint one corrected Harry pose without reusing the obsolete pose.
-
-    The 24x32 MD art owns anatomy, part boundaries, proportions, and shading
-    placement.  Known-good 96x128 frames contribute only robust colour and
-    sub-pixel brush statistics, grouped by the exact MD palette colour.  This
-    retains the PC atlas' full-colour language while making it impossible for
-    an arm, leg, or torso from a different pose to survive in the new frame.
-    """
-    md = md.convert("RGBA")
-    expected_size = (md.width * SCALE, md.height * SCALE)
-    by_colour: dict[tuple[int, int, int], list[tuple[int, int, int]]] = {}
-    by_subpixel: dict[
-        tuple[tuple[int, int, int], int, int], list[tuple[int, int, int]]
-    ] = {}
-
-    for guide, painted in style_frames:
-        guide = guide.convert("RGBA")
-        painted = painted.convert("RGBA")
-        if guide.size != md.size or painted.size != expected_size:
-            raise RuntimeError(f"{name}: incompatible Harry style reference")
-        guide_px = guide.load()
-        painted_px = painted.load()
-        for gy in range(guide.height):
-            for gx in range(guide.width):
-                colour = guide_px[gx, gy][:3]
-                if not guide_px[gx, gy][3]:
-                    continue
-                for sy in range(SCALE):
-                    for sx in range(SCALE):
-                        sample = painted_px[gx * SCALE + sx, gy * SCALE + sy]
-                        # Ignore the antialiased fringe; it describes the old
-                        # edge position, not the material being sampled.
-                        if sample[3] < 128:
-                            continue
-                        rgb = sample[:3]
-                        by_colour.setdefault(colour, []).append(rgb)
-                        by_subpixel.setdefault((colour, sx, sy), []).append(rgb)
-
-    palette = {colour: _median_rgb(samples) for colour, samples in by_colour.items()}
-    brush = {
-        key: _median_rgb(samples) for key, samples in by_subpixel.items()
+def keep_largest_alpha_component(im: Image.Image) -> Image.Image:
+    """Discard sprite fragments that leaked across a source-sheet cell edge."""
+    alpha = im.getchannel("A")
+    remaining = {
+        (x, y)
+        for y in range(im.height)
+        for x in range(im.width)
+        if alpha.getpixel((x, y))
     }
+    groups: list[set[tuple[int, int]]] = []
+    while remaining:
+        seed = remaining.pop()
+        group = {seed}
+        todo = [seed]
+        while todo:
+            x, y = todo.pop()
+            for yy in range(max(0, y - 1), min(im.height, y + 2)):
+                for xx in range(max(0, x - 1), min(im.width, x + 2)):
+                    point = (xx, yy)
+                    if point in remaining:
+                        remaining.remove(point)
+                        group.add(point)
+                        todo.append(point)
+        groups.append(group)
 
-    # A softly rounded colour field joins the 4x blocks into the same painted
-    # surface language as the source sheet.  It affects RGB only; alpha is
-    # clamped separately to the authoritative MD stencil.
-    mapped_md = Image.new("RGBA", md.size, (0, 0, 0, 0))
-    mapped_px = mapped_md.load()
-    md_px = md.load()
-    for y in range(md.height):
-        for x in range(md.width):
-            r, g, b, a = md_px[x, y]
-            if a:
-                mapped_px[x, y] = palette.get((r, g, b), (r, g, b)) + (255,)
-    rounded = mapped_md.resize(expected_size, Image.Resampling.NEAREST).filter(
-        ImageFilter.GaussianBlur(radius=0.72)
-    )
-    rounded = fill_transparent_rgb(rounded)
-    rounded_px = rounded.load()
-
-    hard_alpha = md.getchannel("A").point(lambda value: 255 if value else 0)
-    hard_alpha = hard_alpha.resize(expected_size, Image.Resampling.NEAREST)
-    soft_alpha = ImageChops.multiply(
-        hard_alpha.filter(ImageFilter.GaussianBlur(radius=0.65)), hard_alpha
-    )
-    alpha_bytes = soft_alpha.tobytes()
-
-    output: list[tuple[int, int, int, int]] = []
-    name_seed = sum((index + 1) * ord(char) for index, char in enumerate(name))
-    for y in range(expected_size[1]):
-        gy, sy = divmod(y, SCALE)
-        for x in range(expected_size[0]):
-            gx, sx = divmod(x, SCALE)
-            alpha = alpha_bytes[y * expected_size[0] + x]
-            source = md_px[gx, gy]
-            if not source[3] or not alpha:
-                output.append((0, 0, 0, 0))
-                continue
-
-            colour = source[:3]
-            base = palette.get(colour, colour)
-            detailed = brush.get((colour, sx, sy), base)
-            smooth = rounded_px[x, y][:3]
-
-            # Preserve the learned brush mark while gently rounding console
-            # colour steps.  A tiny deterministic grain prevents broad shirt
-            # and trouser areas from becoming flat 4x colour slabs.
-            grain = ((x * 17 + y * 29 + name_seed) % 5) - 2
-            luminance = sum(base) / 3
-            edge_light = 0
-            if luminance > 28:
-                if sx == 0 and (gx == 0 or not md_px[gx - 1, gy][3]):
-                    edge_light += 3
-                if sy == 0 and (gy == 0 or not md_px[gx, gy - 1][3]):
-                    edge_light += 2
-                if sx == SCALE - 1 and (
-                    gx + 1 == md.width or not md_px[gx + 1, gy][3]
-                ):
-                    edge_light -= 5
-                if sy == SCALE - 1 and (
-                    gy + 1 == md.height or not md_px[gx, gy + 1][3]
-                ):
-                    edge_light -= 4
-            rgb = tuple(
-                max(
-                    0,
-                    min(
-                        255,
-                        round(detailed[channel] * 0.78 + smooth[channel] * 0.22)
-                        + grain
-                        + edge_light,
-                    ),
-                )
-                for channel in range(3)
-            )
-            output.append(rgb + (alpha,))
-
-    authored = Image.new("RGBA", expected_size)
-    authored.putdata(output)
-    return sanitize_alpha(authored)
+    if not groups:
+        return im
+    largest = max(groups, key=len)
+    out = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    source = im.load()
+    target = out.load()
+    for point in largest:
+        target[point] = source[point]
+    return out
 
 
 def bg_tile_fullcolor(
@@ -855,9 +643,8 @@ HARRY_NAMES = [
     "swing1",
     *[f"climb{i}" for i in range(4)],
 ]
-# MD canvas (24,32), max_content (20,32)
+# MD canvas (24,32).
 HARRY_MD = (24, 32)
-HARRY_MAX = (20, 32)
 
 OBJECT_NAMES = [
     *[f"log{i}" for i in range(4)],
@@ -903,6 +690,56 @@ BG_NAMES = [
     "bg_treeline",
 ]
 
+# Opaque content bounds recovered from the original committed PC atlas. The
+# source sheets own colour and high-resolution detail; these rectangles remain
+# authoritative for each sprite's size, aspect ratio, and canvas placement.
+REFERENCE_BOUNDS = {
+    ("harry", "run0"): (20, 8, 88, 128),
+    ("harry", "run1"): (20, 8, 76, 128),
+    # The original 48px box made the detailed source unnaturally thin. Keep
+    # its original centre and height, with the same 56px width as run1/run4.
+    ("harry", "run2"): (24, 8, 80, 128),
+    ("harry", "run3"): (0, 8, 80, 128),
+    ("harry", "run4"): (20, 8, 76, 128),
+    ("harry", "run5"): (12, 8, 76, 128),
+    ("harry", "run6"): (8, 8, 72, 128),
+    ("harry", "run7"): (20, 8, 72, 128),
+    ("harry", "stand0"): (24, 8, 72, 128),
+    ("harry", "stand1"): (24, 8, 72, 128),
+    ("harry", "jump_rise"): (20, 4, 72, 124),
+    ("harry", "jump_apex"): (24, 4, 72, 124),
+    ("harry", "jump_fall"): (24, 4, 72, 124),
+    ("harry", "land"): (24, 20, 72, 128),
+    ("harry", "kneel"): (12, 32, 84, 128),
+    ("harry", "swing0"): (8, 7, 88, 128),
+    ("harry", "swing1"): (12, 0, 83, 128),
+    ("harry", "climb0"): (20, 0, 75, 128),
+    ("harry", "climb1"): (20, 0, 76, 128),
+    ("harry", "climb2"): (20, 0, 76, 128),
+    ("harry", "climb3"): (19, 0, 77, 128),
+    ("objects", "log0"): (4, 8, 59, 64),
+    ("objects", "log1"): (5, 8, 59, 64),
+    ("objects", "log2"): (4, 8, 60, 64),
+    ("objects", "log3"): (4, 8, 60, 64),
+    ("objects", "cobra0"): (5, 0, 58, 64),
+    ("objects", "cobra1"): (6, 0, 58, 64),
+    ("objects", "croc0"): (8, 0, 116, 64),
+    ("objects", "croc1"): (8, 0, 116, 64),
+    ("objects", "scorpion0"): (0, 15, 64, 64),
+    ("objects", "scorpion1"): (0, 14, 64, 64),
+    ("objects", "moneybag"): (3, 0, 61, 64),
+    ("objects", "silverbar"): (0, 31, 64, 64),
+    ("objects", "goldbar"): (0, 7, 64, 64),
+    ("objects", "ring"): (0, 32, 64, 64),
+    ("objects", "oil"): (0, 0, 128, 64),
+    ("props", "fire0"): (0, 16, 64, 96),
+    ("props", "fire1"): (0, 14, 64, 96),
+    ("props", "fire2"): (0, 14, 64, 96),
+    ("props", "fire3"): (0, 12, 64, 96),
+    ("props", "wall"): (0, 0, 64, 128),
+    ("props", "hat"): (0, 25, 64, 64),
+}
+
 
 # ---------------------------------------------------------------------------
 # Build frames
@@ -911,25 +748,13 @@ BG_NAMES = [
 
 def build_harry() -> list[dict]:
     sheet = Image.open(SRC / "harry-sheet-chroma.png").convert("RGBA")
-    prepared = []
-    tw, th = HARRY_MD[0] * SCALE, HARRY_MD[1] * SCALE
-    mw, mh = HARRY_MAX[0] * SCALE, HARRY_MAX[1] * SCALE
-    for i, name in enumerate(HARRY_NAMES):
-        cell = chroma_cell(sheet, 7, 3, i)
-        canvas, cx, cy = fit_sprite_fullcolor(cell, (tw, th), (mw, mh))
-        canvas = geometry_correct_fullcolor(canvas, "harry", name)
-        md = Image.open(ROOT / "remaster" / "harry" / f"{name}.png").convert("RGBA")
-        prepared.append((name, md, canvas, cx, cy))
-
-    style_frames = [
-        (md, canvas)
-        for name, md, canvas, _, _ in prepared
-        if name in HARRY_STYLE_REFERENCES
-    ]
     frames = []
-    for name, md, canvas, cx, cy in prepared:
-        if name in REAUTHORED_HARRY:
-            canvas = author_harry_fullcolor(md, style_frames, name)
+    tw, th = HARRY_MD[0] * SCALE, HARRY_MD[1] * SCALE
+    for i, name in enumerate(HARRY_NAMES):
+        cell = chroma_cell(sheet, 7, 3, i, keep_largest=True)
+        canvas, cx, cy = fit_sprite_to_reference(
+            cell, (tw, th), "harry", name
+        )
         frames.append(
             {
                 "name": name,
@@ -955,17 +780,19 @@ def build_objects() -> list[dict]:
             # Override with wheel/front-face logs (same as MD pipeline).
             log_i = int(name[-1])
             cell = chroma_cell(log_sheet, 4, 1, log_i)
-            max_c = (14 * SCALE, 14 * SCALE)
         else:
-            cell = chroma_cell(sheet, 5, 3, i)
-            max_c = (tw, th)
-        canvas, cx, cy = fit_sprite_fullcolor(cell, (tw, th), max_c)
-        canvas = geometry_correct_fullcolor(canvas, "objects", name)
+            cell = chroma_cell(sheet, 5, 3, i, keep_largest=name == "ring")
+        canvas, cx, cy = fit_sprite_to_reference(
+            cell, (tw, th), "objects", name
+        )
         if name == "oil":
             # Horizontally repeatable hazard — blend the full edge transition,
             # rather than only duplicating the two outermost columns.
             canvas = soften_tile_seams(force_seam(canvas, "x"), "x", band=8)
             canvas = force_seam(canvas, "x")
+            pixels = canvas.load()
+            for x in range(canvas.width):
+                pixels[x, 0] = pixels[x, 1]
             canvas = sanitize_alpha(canvas)
         frames.append(
             {
@@ -988,8 +815,9 @@ def build_props() -> list[dict]:
         md_w, md_h = md_size
         tw, th = md_w * SCALE, md_h * SCALE
         cell = chroma_cell(sheet, 3, 2, i)
-        canvas, cx, cy = fit_sprite_fullcolor(cell, (tw, th), (tw, th))
-        canvas = geometry_correct_fullcolor(canvas, "props", name)
+        canvas, cx, cy = fit_sprite_to_reference(
+            cell, (tw, th), "props", name
+        )
         if name == "wall":
             canvas = force_seam(canvas, "y")
             canvas = sanitize_alpha(canvas)
@@ -1017,28 +845,38 @@ def build_bg() -> list[dict]:
 
     specs: list[tuple[str, Image.Image, tuple[int, int]]] = []
 
-    # Keep the two existing parallax source regions and dimensions unchanged.
+    # Build the two far-background bands from one continuous resize. Cropping
+    # overlapping source regions independently made the lower band jump back
+    # upward in the original painting at the 96px logical boundary.
+    far_width = 256 * SCALE
+    mountains_height = 48 * SCALE
+    treeline_height = 24 * SCALE
+    far_background = forest.convert("RGBA").resize(
+        (far_width, mountains_height + treeline_height),
+        Image.Resampling.LANCZOS,
+    )
+    far_background.putdata(
+        [(r, g, b, 255) for r, g, b, _ in _rgba_pixels(far_background)]
+    )
+    far_background = force_seam(
+        soften_tile_seams(far_background, "x"), "x"
+    )
+    mountains = far_background.crop((0, 0, far_width, mountains_height))
+    treeline = far_background.crop(
+        (0, mountains_height, far_width, mountains_height + treeline_height)
+    )
+
     specs.append(
         (
             "bg_mountains",
-            bg_tile_fullcolor(
-                LAYERS / "forest-background.png",
-                (0, 0, forest.width, forest.height * 3 // 4),
-                (256 * SCALE, 48 * SCALE),
-                "x",
-            ),
+            sanitize_alpha(mountains),
             (256, 48),
         )
     )
     specs.append(
         (
             "bg_treeline",
-            bg_tile_fullcolor(
-                LAYERS / "forest-background.png",
-                (0, forest.height // 2, forest.width, forest.height),
-                (256 * SCALE, 24 * SCALE),
-                "x",
-            ),
+            sanitize_alpha(treeline),
             (256, 24),
         )
     )
@@ -1127,7 +965,6 @@ def build_bg() -> list[dict]:
     ladder_canvas, lcx, lcy = fit_sprite_fullcolor(
         ladder_src, (16 * SCALE, 16 * SCALE), (12 * SCALE, 16 * SCALE)
     )
-    ladder_canvas = geometry_correct_fullcolor(ladder_canvas, "bgskin", "ladder")
     ladder_canvas = force_seam(ladder_canvas, "y")
     ladder_canvas = sanitize_alpha(ladder_canvas)
     specs.append(("ladder", ladder_canvas, (16, 16)))

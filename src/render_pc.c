@@ -9,6 +9,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#define SINFL_IMPLEMENTATION
+#include "pc/sinfl.h"
+
 #define PC_W 1280
 #define PC_H 896
 #define S4(v) ((s16)(v) * 4)
@@ -442,19 +445,25 @@ static void draw_hud(void)
 
 static void load_atlas(void)
 {
-    char *base = SDL_GetBasePath();
-    char path[1024];
-    snprintf(path, sizeof path, "%s%s", base ? base : "", "atlas.argb");
-    SDL_free(base);
-    FILE *file = fopen(path, "rb");
-    size_t count = (size_t)PC_ATLAS_WIDTH * PC_ATLAS_HEIGHT;
-    atlasPixels = (u32 *)malloc(count * sizeof(u32));
-    if (!file || !atlasPixels || fread(atlasPixels, sizeof(u32), count, file) != count) {
-        if (file) fclose(file);
-        fprintf(stderr, "Could not load PC atlas runtime data: %s\n", path);
+    size_t expected = (size_t)PC_ATLAS_WIDTH * PC_ATLAS_HEIGHT * sizeof(u32);
+    if (expected != PC_ATLAS_RAW_SIZE) {
+        fprintf(stderr, "Embedded PC atlas dimensions are inconsistent\n");
         exit(1);
     }
-    fclose(file);
+    atlasPixels = (u32 *)malloc(expected);
+    if (!atlasPixels) {
+        fprintf(stderr, "Could not allocate PC atlas pixels\n");
+        exit(1);
+    }
+    int result = zsinflate(atlasPixels, (int)expected,
+                           pcAtlasCompressed, (int)PC_ATLAS_COMPRESSED_SIZE);
+    if (result != (int)expected) {
+        fprintf(stderr, "Could not decompress embedded PC atlas (%d of %zu bytes)\n",
+                result, expected);
+        free(atlasPixels);
+        atlasPixels = NULL;
+        exit(1);
+    }
 }
 
 void render_init(void)

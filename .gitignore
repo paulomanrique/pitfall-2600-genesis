@@ -11,3 +11,6 @@ ma-analysis/
 remaster/reference/
 tests/host_sim.exe
 releases/
+
+# stray artefact from a build script quoting bug
+$install/

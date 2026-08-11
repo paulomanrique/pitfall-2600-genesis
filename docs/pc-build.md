@@ -1,37 +1,47 @@
 # Native Windows build
 
 The PC build uses the same C game sources and generated `src/gen/assets.c`
-as the Mega Drive ROM. `src/pc` supplies the small SGDK API subset on SDL2;
-audio calls are intentionally silent in this phase.
+as the Mega Drive ROM. `src/pc` supplies the small SGDK API subset on SDL2.
+The result is one self-contained `out/pitfall.exe`: SDL2 and the compressed
+full-color atlas are linked into it, so there is no `SDL2.dll` or
+`atlas.argb` to distribute.
 
 ## Prerequisites
 
-Install LLVM/clang and the SDL2 development package with Scoop:
+Install LLVM/clang and Visual Studio 2022 Build Tools with the C++ and CMake
+components. Scoop can provide LLVM:
 
 ```powershell
 scoop install llvm
-scoop bucket add extras
-scoop install sdl2
 ```
 
-The verified SDL installation was SDL2 2.32.10 at
-`C:\Users\pmanr\scoop\apps\sdl2\current`. The package contains `SDL.h`,
-`SDL2.lib`, and `SDL2.dll`; all three are required.
-
-The build script discovers that Scoop location automatically. It also accepts
-an official SDL2 Visual C++ development archive or a vcpkg installation. For
-an official archive, extract it and point `SDL2_DIR` at its root before
-building:
+The Scoop SDL2 package contains an import library, not the static library this
+build requires. Build SDL2 2.32.10 from its official source once instead:
 
 ```powershell
-$env:SDL2_DIR = "C:\SDK\SDL2-2.32.10"
+.\tools\build_sdl2_static.ps1
 ```
 
-For vcpkg, install the x64 package and make `VCPKG_ROOT` available:
+That script reuses Scoop's SHA-256-matching source archive when available, or
+downloads the official release, verifies SHA-256
+`12b2dc2eb8f2836100a7916b5d394a0c82f1f7e32693f95f98305403af242f08`,
+then installs headers and `SDL2-static.lib` under the gitignored
+`third_party/sdl2/install` directory. It does not install software or alter
+system settings. To rebuild it cleanly:
 
 ```powershell
-vcpkg install sdl2:x64-windows
-$env:VCPKG_ROOT = "C:\path\to\vcpkg"
+.\tools\build_sdl2_static.ps1 -Clean
+```
+
+The exact configure and build performed by the script are equivalent to:
+
+```powershell
+$cmake = "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe"
+& $cmake -S third_party\sdl2\src\SDL2-2.32.10 -B third_party\sdl2\build -A x64 `
+    -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF `
+    -DSDL_FORCE_STATIC_VCRT=ON `
+    -DCMAKE_INSTALL_PREFIX=third_party\sdl2\install
+& $cmake --build third_party\sdl2\build --config Release --target install
 ```
 
 ## Build and run
@@ -46,8 +56,12 @@ already present, then build the executable:
 ```
 
 `build-pc.ps1` compiles every `src/*.c` file, every `src/pc/*.c` file, and
-`src/gen/assets.c` with `-DPC_BUILD`. It writes `out/pitfall.exe` and copies
-the matching `SDL2.dll` beside it.
+`src/gen/assets.c` with `-DPC_BUILD`. On every build it also runs
+`tools/export_pc_atlas.py`, which converts the canonical `assets/pc/atlas.png`
+to ARGB8888, zlib-compresses it, and generates a const C array under
+`out/pc-gen`. The public-domain/MIT `sinfl` implementation vendored in
+`src/pc/sinfl.h` expands that array into memory during startup. Editing the
+PNG or JSON therefore still needs only one normal `build-pc.ps1` invocation.
 
 Keyboard controls:
 
@@ -94,3 +108,17 @@ useful for emulator comparisons:
 
 This captures pixels before SDL window scaling, so a comparison does not
 include interpolation or desktop compositor differences.
+
+To test the deliverable without allowing a neighboring file to satisfy a
+hidden dependency, copy only the executable to a fresh directory and use the
+dummy video driver:
+
+```powershell
+$test = Join-Path $env:TEMP "pitfall-standalone-test"
+New-Item -ItemType Directory -Path $test -Force | Out-Null
+Copy-Item out\pitfall.exe $test
+Push-Location $test
+$env:SDL_VIDEODRIVER = "dummy"
+.\pitfall.exe --frames 120 --screenshot t.bmp
+Pop-Location
+```

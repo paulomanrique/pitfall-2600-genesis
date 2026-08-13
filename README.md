@@ -72,6 +72,7 @@ Windows / PowerShell:
 
 ```powershell
 .\build.ps1              # fetch disassembly, generate assets, build -> out/rom.bin
+.\build.ps1 -GdkPath C:\SGDK
 .\build.ps1 -Playtest    # same, but deaths don't consume lives (map exploration)
 .\build.ps1 clean
 ```

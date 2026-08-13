@@ -5,8 +5,8 @@ This project has two verification layers:
 - `make verify-baseline` runs on Linux/macOS hosts with `clang`, `make`,
   `python3`, and Pillow. It checks source-derived gameplay behavior without
   requiring the Mega Drive toolchain.
-- `./build.ps1` runs the SGDK ROM build on Windows with SGDK 2.11 at
-  `C:\SGDK`.
+- `./build.ps1` runs the SGDK ROM build with SGDK 2.11. It uses `$env:GDK`
+  or `-GdkPath`; defaults are `C:\SGDK` on Windows and `/opt/sgdk` elsewhere.
 
 ## Baseline Host Checks
 
@@ -48,6 +48,25 @@ sha256: 9c2b0a9505f4f66bc57131759ba731fc642eb7d58dce8b34d5d3b4dacf79b74d
 /home/pmanrique/Code/pitfall-2600-genesis/out/pitfall-2600-0.0.1.bin
 sha256: 27b809c2f687b4a7fa174f3a78494097b4db41f5322c3a886ca25bc8369d04b7
 ```
+
+## SGDK Build
+
+Windows build command:
+
+```powershell
+.\build.ps1 -GdkPath C:\SGDK
+```
+
+Linux/macOS build command, once SGDK is installed:
+
+```sh
+pwsh -NoProfile -ExecutionPolicy Bypass -File ./build.ps1 -GdkPath /opt/sgdk
+```
+
+The script fails fast if SGDK is missing instead of reporting a false
+success. On Ingrid, the host verification currently passes but SGDK is not
+installed under `/opt/sgdk`, so ROM rebuilds still rely on the transferred
+artifact or a machine with SGDK installed.
 
 ## Emulator Smoke
 

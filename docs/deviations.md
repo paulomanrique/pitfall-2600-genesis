@@ -15,12 +15,12 @@ compared against the reference ROM assembled from the disassembly
 
 ## By design
 
-- **Collision detection.** The 2600 latches pixel-perfect hardware
-  collisions; the port uses bounding boxes calibrated to the sprite bands
-  (`latch_collisions` in `src/game.c`). Croco heads and hole/pit falls use
-  the original's literal `HoleBoundsTab` positional rules, so the tightest
-  gameplay checks are exact. Box extents for logs/fire/cobra/scorpion may
-  differ from pixel overlap by ~1 px at sprite edges.
+- **Collision detection.** Moving obstacle, scorpion, and liana contact is
+  pixel-mask based (`pat_hit` in `src/game.c`) using the source-derived
+  2600 sprite rows. Visual remaster art never affects collision. Wall contact
+  is a solid-column positional check, and croco heads plus hole/pit falls use
+  the original's literal positional bounds. These are implementation details
+  rather than broad AABB approximations.
 - **Sound timbre.** TIA channel 0 with AUDC=1 (4-bit poly) is approximated
   by SN76489 periodic noise clocked by tone channel 2; pitches follow the
   original divider table within ~1%. Contact blips (log graze, wall thump:

@@ -109,6 +109,28 @@ run on that exact ROM.
 
 ## Emulator Smoke
 
+Use RetroArch with Genesis Plus GX for automated runtime smoke:
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\run_retroarch_smoke.ps1
+```
+
+Latest hidden RetroArch smoke against the Windows SGDK `out/rom.bin`:
+
+```text
+rom sha256: 9c2b0a9505f4f66bc57131759ba731fc642eb7d58dce8b34d5d3b4dacf79b74d
+core: C:\Games\Multi\RetroArch\cores\genesis_plus_gx_libretro.dll
+frames: 600
+exit: 0
+snapshot: out\retroarch-smoke.png
+snapshot sha256: 9ebcf7f630e47bc650adc77bbb2fb830f824f89b8f21f3b14419f2d403b13d01
+```
+
+The snapshot shows the Genesis ROM booted into the playable jungle screen
+with HUD, Harry, ladder, wall, ground, and an object visible.
+
+### MAME Diagnostic
+
 On Windows, MAME must be run through the checked-in wrapper so the emulator
 does not open a visible terminal window:
 
@@ -138,7 +160,8 @@ release pitfall-2600-0.0.1.bin:
 ```
 
 Use Kega Fusion or another known-good Genesis emulator for visual/runtime
-play checks. Gameplay correctness is covered by the host checks above.
+play checks when an interactive check is needed. Gameplay correctness is
+covered by the host checks above.
 
 ## Known Verification Gap
 

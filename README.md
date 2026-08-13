@@ -121,6 +121,9 @@ the generated assets and regenerates automatically.
 
 ## Verification
 
+- On Linux/macOS hosts, `make verify-baseline` runs the source-derived
+  gameplay checks and remaster pack validators without requiring SGDK. See
+  [`docs/verification.md`](docs/verification.md).
 - `tests/test_lfsr.c` (host): the 255-room sequence — forward, backward
   and the underground triple step — verified against `tools/lfsr_ref.py`,
   an instruction-level port of the LFSR routines.

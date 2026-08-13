@@ -49,6 +49,27 @@ sha256: 9c2b0a9505f4f66bc57131759ba731fc642eb7d58dce8b34d5d3b4dacf79b74d
 sha256: 27b809c2f687b4a7fa174f3a78494097b4db41f5322c3a886ca25bc8369d04b7
 ```
 
+## Emulator Smoke
+
+On Windows, run MAME through the checked-in wrapper so the emulator does not
+open a visible terminal window:
+
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\run_mame.ps1
+```
+
+Latest hidden MAME smoke against `out/rom.bin`:
+
+```text
+MAME exit: 0
+snapshot: out\snap\genesis\0001.png
+snapshot sha256: be1bc437258fe2d5ced3eb54661ca97dab7d14a9f3ca39498fe9c6605ba77ca5
+```
+
+The snapshot shows the Genesis ROM booted into the playable jungle screen
+with HUD, Harry, ladder, wall, ground, and an object visible. This is a boot
+and renderer smoke; gameplay correctness is covered by the host checks above.
+
 ## Known Verification Gap
 
 `make validate-pc-assets` is intentionally separate from

@@ -1,11 +1,15 @@
 # Headless MAME smoke run (hidden window; MAME must not be called directly
 # for unattended checks on Windows -- see sibling repos).
-param([string]$lua = "tools\mame_smoke.lua")
+param(
+  [string]$lua = "tools\mame_smoke.lua",
+  [string]$RomPath = "out\rom.bin"
+)
 $repo = Split-Path $PSScriptRoot
 Set-Location $repo
 New-Item -ItemType Directory -Force out\snap | Out-Null
+$resolvedRom = Resolve-Path -LiteralPath $RomPath -ErrorAction Stop
 $mameArgs = @(
-  "genesis", "-cart", (Join-Path $repo "out\rom.bin"),
+  "genesis", "-cart", $resolvedRom.Path,
   "-video", "none", "-sound", "none", "-nothrottle",
   "-seconds_to_run", "60",
   "-snapshot_directory", (Join-Path $repo "out\snap"),

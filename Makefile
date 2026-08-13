@@ -1,8 +1,9 @@
 CC ?= clang
 PYTHON ?= python3
+SGDK_DOCKER_IMAGE ?= ghcr.io/stephane-d/sgdk:latest
 BUILD_DIR := tests/out
 
-.PHONY: verify-baseline test-host test-lfsr test-game validate-remaster validate-pc-assets clean-host
+.PHONY: verify-baseline test-host test-lfsr test-game validate-remaster validate-pc-assets build-rom-docker-experimental clean-rom-intermediates clean-host
 
 verify-baseline: test-host validate-remaster
 	@echo "baseline verification OK"
@@ -30,6 +31,19 @@ validate-remaster:
 
 validate-pc-assets:
 	$(PYTHON) tools/check_pc_assets.py
+
+build-rom-docker-experimental: clean-rom-intermediates
+	docker run --rm --user "$$(id -u):$$(id -g)" -v "$(CURDIR):/src" $(SGDK_DOCKER_IMAGE)
+	sha256sum out/rom.bin
+
+clean-rom-intermediates:
+	@if [ -d out ]; then \
+		find out -type f \( \
+			-name "*.d" -o -name "*.o" -o -name "*.lst" -o \
+			-name "rom.out" -o -name "rom.nm" -o -name "rom.wch" -o \
+			-name "cmd_" -o -name "rom_head.bin" \
+		\) -delete; \
+	fi
 
 clean-host:
 	rm -rf $(BUILD_DIR)

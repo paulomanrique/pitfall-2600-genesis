@@ -327,8 +327,10 @@ def main():
         data = g(f"Harry{i}", 22)
         harry_boxes.append(tight_box(data))
         harry_pats.append(data)
+        original_tile = sprite_tiles(tiles, data, col, PAL1, 3)
+        defines[f"GT_ORIG_HARRY{i}"] = original_tile
         if not harry_png_mode:
-            defines[f"GT_HARRY{i}"] = sprite_tiles(tiles, data, col, PAL1, 3)
+            defines[f"GT_HARRY{i}"] = original_tile
     pal1_words = None
     liana_idx = 5
     if harry_png_mode:
@@ -410,20 +412,22 @@ def main():
         obj_tiles.append(defines[name])
         obj_boxes.append(tight_box(data))
         obj_pats.append(data)
+    original_obj_tiles = list(obj_tiles)
 
     # ---- branches (drawn as sprite behind the canopy edge)
     # kernel draws BranchTab[8..1] top->bottom (strips joining into the fork),
     # so rows [1..8] are already bottom-up
     branch = g("BranchTab", 9)
     wood = asm.eval("BROWN") - 2
+    defines["GT_ORIG_BRANCH"] = sprite_tiles(
+        tiles, branch[1:9], bytes([wood]) * 8, PAL1, 2)
     if harry_png_mode:
         branch_pal = [None] * 16
         branch_pal[liana_idx] = wood        # route pal_index to the PNG brown
         defines["GT_BRANCH"] = sprite_tiles(tiles, branch[1:9], bytes([wood]) * 8,
                                             branch_pal, 2)
     else:
-        defines["GT_BRANCH"] = sprite_tiles(tiles, branch[1:9], bytes([wood]) * 8,
-                                            PAL1, 2)
+        defines["GT_BRANCH"] = defines["GT_ORIG_BRANCH"]
 
     # ---- solid background tiles
     for name, idx in [("GT_SOL_GREEN", BG["green"]), ("GT_SOL_LEAVES", BG["leaves"]),
@@ -502,6 +506,19 @@ def main():
     defines["GT_LADDER_R"] = ladder_tile(True, False)   # rungs left half
     defines["GT_LADDER_LF"] = ladder_tile(False, True)  # + cave floor line
     defines["GT_LADDER_RF"] = ladder_tile(True, True)
+
+    # Source-derived HUD tiles are always retained for Original and Enhanced,
+    # even when the Remaster pack replaces the active font and palettes.
+    digit_names = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven",
+                   "Eight", "Nine", "DoublePoint", "Space"]
+    original_digit_tiles = [
+        glyph_tiles(tiles, g(name, 8), BG["text"], BG["leaves"])
+        for name in digit_names
+    ]
+    original_lives_tiles = [
+        glyph_tiles(tiles, bytes([pat] * 8), BG["text"], BG["leaves"])
+        for pat in (0xA0, 0x80, 0x00)
+    ]
 
     # ---- HUD digits (16x16, text on green) + colon + space + lives bars
     # ---- remaster background skin: textures from remaster/bgskin/ replace
@@ -876,8 +893,6 @@ def main():
 
     hud_fg = 15 if bgskin_mode else BG["text"]   # white in the skin palette
     hud_bg = 2 if bgskin_mode else BG["leaves"]  # deep forest green
-    digit_names = ["Zero", "One", "Two", "Three", "Four", "Five", "Six", "Seven",
-                   "Eight", "Nine", "DoublePoint", "Space"]
     for n in digit_names:
         defines[f"GT_{n.upper()}"] = glyph_tiles(tiles, g(n, 8), hud_fg, hud_bg)
     for lives, pat in [("GT_LIVES2", 0xA0), ("GT_LIVES1", 0x80), ("GT_LIVES0", 0x00)]:
@@ -961,6 +976,16 @@ def main():
             n >>= 1          # octave-fold low notes into PSG range
         tia2psgTone.append(n)
 
+    # The largest edition-specific scratch allocation follows the shared
+    # pack: Original needs 44 liana tiles plus 24 copyright tiles.  Plane A's
+    # name table begins at tile 1536, so fail here instead of allowing a later
+    # art change to corrupt VRAM at runtime.
+    max_runtime_tiles = 68
+    assert tiles.count + max_runtime_tiles <= 1536, (
+        f"combined edition assets need {tiles.count + max_runtime_tiles} tiles; "
+        "plane A starts at tile 1536"
+    )
+
     # ------------------------------------------------------------- emit
     OUT_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -980,6 +1005,7 @@ def main():
         h.write("""
 extern const u32 gfx_tiles[];
 extern const u16 pal_full[64];
+extern const u16 pal_original[64];
 extern const s8  jumpTab[32];
 extern const u8  holeBoundsTab[40];
 extern const u8  soundTab[90];
@@ -1003,6 +1029,10 @@ extern const u8  yMapTab[192];
 extern const u16 harryFrameTile[9];
 extern const u16 harryVisTile[21];
 extern const u16 objFrameTile[17];
+extern const u16 origHarryFrameTile[9];
+extern const u16 objFrameTileOriginal[17];
+extern const u16 origDigitTile[12];
+extern const u16 origLivesTile[3];
 extern const u8  objBoxTab[17][4];
 extern const u8  harryBoxTab[9][4];
 extern const u8  harryPat[9][22];
@@ -1023,6 +1053,8 @@ extern const u8  objPatR[17][16];
         for base, p in [(0, PAL0), (16, PAL1), (32, PAL2), (48, PAL3)]:
             for i, tia in enumerate(p):
                 pal[base + i] = vdp_color(tia)
+        c.write("const u16 pal_original[64] = { " +
+                ", ".join(f"0x{v:04x}" for v in pal) + " };\n\n")
         if pal1_words:                       # remaster: PAL1 from the PNG set
             for i, w in enumerate(pal1_words):
                 pal[16 + i] = w
@@ -1069,6 +1101,8 @@ extern const u8  objPatR[17][16];
         c.write("};\n")
         c.write("const u16 harryFrameTile[9] = { " +
                 ", ".join(str(defines[f"GT_HARRY{i}"]) for i in range(9)) + " };\n")
+        c.write("const u16 origHarryFrameTile[9] = { " +
+                ", ".join(str(defines[f"GT_ORIG_HARRY{i}"]) for i in range(9)) + " };\n")
         if harry_png_mode:
             c.write("const u16 harryVisTile[21] = { " +
                     ", ".join(str(v) for v in vis_tiles) + " };\n")
@@ -1078,6 +1112,12 @@ extern const u8  objPatR[17][16];
                               [0,1,2,3,4,1,2,3, 5,5, 0,0,0, 5, 0, 6,6, 7,8,7,8]) + " };\n")
         c.write("const u16 objFrameTile[17] = { " +
                 ", ".join(str(t) for t in obj_tiles) + " };\n")
+        c.write("const u16 objFrameTileOriginal[17] = { " +
+                ", ".join(str(t) for t in original_obj_tiles) + " };\n")
+        c.write("const u16 origDigitTile[12] = { " +
+                ", ".join(str(t) for t in original_digit_tiles) + " };\n")
+        c.write("const u16 origLivesTile[3] = { " +
+                ", ".join(str(t) for t in original_lives_tiles) + " };\n")
         c.write("const u8 objBoxTab[17][4] = {\n")
         for b in obj_boxes:
             c.write("  { %d, %d, %d, %d },\n" % b)

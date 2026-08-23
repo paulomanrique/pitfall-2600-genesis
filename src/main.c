@@ -1,8 +1,19 @@
 #include "game.h"
 
+u8 gameEdition = EDITION_ORIGINAL;
+
 int main(bool hardReset)
 {
     (void)hardReset;
+#if defined(PITFALL_AUTOSTART_REMASTER)
+    gameEdition = EDITION_REMASTER;
+#elif defined(PITFALL_AUTOSTART_ENHANCED)
+    gameEdition = EDITION_ENHANCED;
+#elif defined(PITFALL_AUTOSTART_ORIGINAL)
+    gameEdition = EDITION_ORIGINAL;
+#else
+    title_select(&gameEdition);
+#endif
     render_init();
     hud_init();
     game_init();

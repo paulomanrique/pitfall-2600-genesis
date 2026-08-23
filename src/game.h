@@ -58,6 +58,14 @@
 #define STARTTIME      0x20
 #define FRAMERATE      60
 
+enum {
+    EDITION_ORIGINAL = 0,
+    EDITION_ENHANCED = 1,
+    EDITION_REMASTER = 2
+};
+
+extern u8 gameEdition;
+
 /* joystick, 2600 SWCHA>>4 polarity: bit clear = pressed
  * bit0 up, bit1 down, bit2 left, bit3 right */
 #define JOY_B_UP     0x01
@@ -158,5 +166,8 @@ void hud_frame(void);
 
 /* sound.c */
 void sound_frame(void);
+
+/* title.c */
+void title_select(u8 *edition);
 
 #endif

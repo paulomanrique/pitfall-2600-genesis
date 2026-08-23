@@ -13,6 +13,19 @@ Tracked differences between this port and Pitfall! (Atari 2600, NTSC),
 compared against the reference ROM assembled from the disassembly
 (`third_party/pitfall_ref.bin`, DASM) running in the RetroArch Stella core.
 
+## Edition scope
+
+- **Original** retains the source-derived graphics, palette, HUD,
+  copyright strip and 192-line presentation from tag `v0.0.1`.
+- **Enhanced** deliberately keeps Original's source-derived art and shared
+  gameplay, but adopts the 224-line expanded renderer, floating HUD and
+  optimized liana renderer. The dedicated copyright band is omitted.
+- **Remaster** inherits Enhanced's layout and adds the target-owned Harry,
+  object, background and prop art, plus parallax.
+
+The gameplay deviations below are shared by all three editions. Presentation
+items apply to Original unless the edition scope above says otherwise.
+
 ## By design
 
 - **Collision detection.** The 2600 latches pixel-perfect hardware
@@ -61,5 +74,4 @@ compared against the reference ROM assembled from the disassembly
   plane-B/priority; the original's fork visibility is slightly wider.
 - Palette: hand-tuned against Stella captures, quantized to MD 3-bit
   channels; jungle/dirt hues are close but not colorimetric.
-
 

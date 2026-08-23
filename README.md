@@ -5,12 +5,18 @@ Genesis, written in **C with SGDK 2.11** as a clean behavioral
 reimplementation guided by **Thomas Jentzsch's commented disassembly**
 ([romhacking.net document 521](https://www.romhacking.net/documents/521/)).
 
-The repository holds two things:
+The current `main` build contains all three presentations in **one ROM**.
+The title menu selects them with Up/Down and A or Start:
 
-- a **1:1 port** of the original game — tag **[`v0.0.1`](../../releases/tag/v0.0.1)**;
-- a **remaster** on top of it (current `main`): original 16-bit artwork,
-  a taller playfield, parallax backdrop and a floating HUD, with the
-  gameplay logic left untouched.
+| edition | presentation |
+|---|---|
+| **Original** | source-derived graphics, palette, HUD, copyright strip and 192-line layout from the 1:1 port |
+| **Enhanced** | Original graphics and palette in the expanded 224-line renderer, with the floating HUD and optimized liana path |
+| **Remaster** | Enhanced layout plus the 16-bit art packs, props, object skins and parallax backdrop |
+
+All three editions use the same gameplay, collision, room, timing and sound
+code. The standalone 1:1 history remains available at tag
+**[`v0.0.1`](../../releases/tag/v0.0.1)**.
 
 > No original game data is committed here. The disassembly is downloaded
 > into `third_party/` (gitignored) at build time and parsed by
@@ -29,10 +35,12 @@ animation windows and the crocodile jaw bounds are all ported
 operation-for-operation. Constants come from cycle counting and table
 tracing in the disassembly, never from eyeballing screenshots.
 
-**Only the renderer converts.** H40 320×224; one 2600 pixel = 2×1 MD
-pixels (exact aspect). Background bands are plane tiles — the 40
-playfield pixels map exactly onto the 40 tile columns — while Harry,
-objects, the liana and branches are hardware sprites.
+**Only presentation changes between editions.** All editions use H40
+320×224 and map one 2600 pixel to 2×1 Mega Drive pixels horizontally.
+Original keeps the source-faithful vertical layout. Enhanced and Remaster
+map the logical 2600 lines through the expanded vertical LUT. Background
+bands are plane tiles — the 40 playfield pixels map exactly onto the 40 tile
+columns — while Harry, objects, the liana and branches are hardware sprites.
 
 Details worth knowing if you read the code:
 
@@ -55,11 +63,11 @@ Details worth knowing if you read the code:
   4-bit poly waveform. Effects run on SN76489 periodic noise clocked by
   channel 2, stepping the original frequency table every 4th frame; the
   log-graze rattle uses white noise, which is what `AUDC=7` actually is.
-- **Remaster rendering** maps 2600 lines through a per-band vertical LUT
+- **Enhanced and Remaster rendering** map 2600 lines through a per-band vertical LUT
   (`yMapTab`): the Activision strip and the wasted sky are gone, the
   jungle band grows 1.5× and the cave 2×. Sprites are anchored by their
   feet through that map, so the same logic positions land on the
-  stretched bands. Parallax follows Harry's own movement (layers repeat
+  stretched bands. Remaster parallax follows Harry's own movement (layers repeat
   every 256 px so any scroll offset is seam-free).
 
 Known differences from the original are tracked in
@@ -77,9 +85,11 @@ Windows / PowerShell:
 ```
 
 The first build downloads the disassembly into `third_party/` and runs
-`tools/gen_assets.py`, which parses it and emits `src/gen/assets.c|h`.
+`tools/gen_assets.py`, which parses it and emits one shared
+`src/gen/assets.c|h` pack containing both source-derived and remaster assets.
 The generator is anchored on labels: if a label is missing it fails loudly
-instead of producing silently wrong data.
+instead of producing silently wrong data. It also rejects packs that would
+overlap the plane-name-table region in VRAM.
 
 ## Swapping the artwork
 
@@ -133,13 +143,19 @@ the generated assets and regenerates automatically.
   clang -DHOST_TEST -Isrc -Itests -o tests/out/host_sim tests/host_sim.c \
         src/game.c src/room.c src/sound.c src/gen/assets.c
   ```
+- `tools/mame_menu.lua`: drives the real title menu in MAME and reads the
+  selected `gameEdition` value from emulated RAM. The three menu paths are
+  required to resolve to Original=0, Enhanced=1 and Remaster=2.
 - Reference ROM: `dasm pitfall.asm -f3` reproduces the original 4K image
   for side-by-side runs (RetroArch's Stella core vs the GPGX core).
-- Note: MAME's `genesis` driver falsely crashes SGDK ROMs on this setup
-  and `-video none` yields black snapshots — use RetroArch or Kega Fusion.
+- The combined ROM boots in both MAME's `genesis` driver and RetroArch's
+  Genesis Plus GX core on the verified Linux setup.
 - Speed: the reliable metric is the **in-game timer vs the emulated frame
   count** (`retroarch --max-frames=N` is deterministic). A lagging timer
   means dropped frames.
+
+Exact commands and the latest release evidence are in
+[`docs/verification.md`](docs/verification.md).
 
 ## Layout
 
@@ -147,7 +163,7 @@ the generated assets and regenerates automatically.
 build.ps1        SGDK build + asset regeneration
 tools/           fetch script, asset generator, LFSR reference
 third_party/     (gitignored) disassembly + reference ROM
-src/             game.h game.c room.c render.c hud.c sound.c main.c
+src/             shared game code, title menu and edition render/HUD units
 src/gen/         (gitignored) generated assets
 remaster/        art packs (PNG + generate.py + check.py per pack)
 tests/           host LFSR test + frame-accurate logic simulation
@@ -158,12 +174,12 @@ docs/            deviations.md — known differences vs the original
 
 | tag / branch | what it is |
 |---|---|
-| **`v0.0.1`** | the **1:1 port** — original graphics, sound and layout |
-| `main` | the remaster: new art, taller playfield, parallax, new HUD; identical gameplay logic |
+| **`v0.0.1`** | historical standalone **1:1 port** |
+| `main` | one ROM with **Original**, **Enhanced** and **Remaster** |
 
 ## Download
 
-Both ROMs (1:1 port and remaster) are on itch.io:
+Published builds are available on itch.io:
 **[sirvh.itch.io/pitfall-2600-genesis](https://sirvh.itch.io/pitfall-2600-genesis)**
 
 ## Credits

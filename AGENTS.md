@@ -77,6 +77,8 @@ nothing; search both languages, or ask the API.
   >
   > queremos fazer o mesmo aqui
 
+- 2026-08-29 — "releia: ~/prompt-limpeza-port.md e execute as instruções"
+
 ## Rule 4 — The request, written down, outlives the session
 
 **Trigger:** you are starting a session, and you are ending one.

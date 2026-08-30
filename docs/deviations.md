@@ -10,8 +10,9 @@ clocks wide). Screenshots of the rebuilt reference ROM are used only to
 line, which skews naive screenshot rulers.
 
 Tracked differences between this port and Pitfall! (Atari 2600, NTSC),
-compared against the reference ROM assembled from the disassembly
-(`third_party/pitfall_ref.bin`, DASM) running in the RetroArch Stella core.
+compared against the reference ROM assembled from the disassembly (DASM) and
+running in the RetroArch Stella core. The cold reference binary is archived at
+the location recorded in [`local-material.md`](local-material.md).
 
 ## Edition scope
 
@@ -74,4 +75,3 @@ items apply to Original unless the edition scope above says otherwise.
   plane-B/priority; the original's fork visibility is slightly wider.
 - Palette: hand-tuned against Stella captures, quantized to MD 3-bit
   channels; jungle/dirt hues are close but not colorimetric.
-

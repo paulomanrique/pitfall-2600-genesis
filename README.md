@@ -147,7 +147,9 @@ the generated assets and regenerates automatically.
   selected `gameEdition` value from emulated RAM. The three menu paths are
   required to resolve to Original=0, Enhanced=1 and Remaster=2.
 - Reference ROM: `dasm pitfall.asm -f3` reproduces the original 4K image
-  for side-by-side runs (RetroArch's Stella core vs the GPGX core).
+  for side-by-side runs (RetroArch's Stella core vs the GPGX core). The cold
+  reference binary and assembler header are archived as described in
+  [`docs/local-material.md`](docs/local-material.md).
 - The combined ROM boots in both MAME's `genesis` driver and RetroArch's
   Genesis Plus GX core on the verified Linux setup.
 - Speed: the reliable metric is the **in-game timer vs the emulated frame
@@ -162,12 +164,12 @@ Exact commands and the latest release evidence are in
 ```
 build.ps1        SGDK build + asset regeneration
 tools/           fetch script, asset generator, LFSR reference
-third_party/     (gitignored) disassembly + reference ROM
+third_party/     (gitignored) active disassembly input
 src/             shared game code, title menu and edition render/HUD units
 src/gen/         (gitignored) generated assets
 remaster/        art packs (PNG + generate.py + check.py per pack)
 tests/           host LFSR test + frame-accurate logic simulation
-docs/            deviations.md — known differences vs the original
+docs/            deviations, verification and local-material notes
 ```
 
 ## Versions
